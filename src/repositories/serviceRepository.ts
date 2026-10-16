@@ -1,0 +1,38 @@
+import type { ResultSetHeader, RowDataPacket } from "mysql2";
+import type { Queryable } from "../db/pool.js";
+
+export type Service = { id: string; name: string; description: string | null; durationMinutes: number; price: number; active: boolean };
+
+export async function listServices(database: Queryable, organizationId: string): Promise<Service[]> {
+  const [rows] = await database.execute<(RowDataPacket & Service)[]>(
+    "SELECT id, name, description, duration_minutes AS durationMinutes, price, active FROM services WHERE organization_id = ? ORDER BY name", [organizationId]
+  );
+  return rows;
+}
+
+export async function createService(database: Queryable, input: Service & { organizationId: string }): Promise<void> {
+  await database.execute("INSERT INTO services (id, organization_id, name, description, duration_minutes, price, active) VALUES (?, ?, ?, ?, ?, ?, ?)", [input.id, input.organizationId, input.name, input.description, input.durationMinutes, input.price, input.active]);
+}
+
+export async function updateService(database: Queryable, organizationId: string, id: string, input: Partial<Omit<Service, "id">>): Promise<boolean> {
+  const assignments: string[] = [];
+  const values: (string | number | boolean | null)[] = [];
+  if (input.name !== undefined) { assignments.push("name = ?"); values.push(input.name); }
+  if (input.description !== undefined) { assignments.push("description = ?"); values.push(input.description); }
+  if (input.durationMinutes !== undefined) { assignments.push("duration_minutes = ?"); values.push(input.durationMinutes); }
+  if (input.price !== undefined) { assignments.push("price = ?"); values.push(input.price); }
+  if (input.active !== undefined) { assignments.push("active = ?"); values.push(input.active); }
+  if (assignments.length === 0) return false;
+  const [result] = await database.execute<ResultSetHeader>(
+    `UPDATE services SET ${assignments.join(", ")} WHERE id = ? AND organization_id = ?`,
+    [...values, id, organizationId]
+  );
+  return result.affectedRows > 0;
+}
+
+export async function countServicesOwned(database: Queryable, organizationId: string, serviceIds: string[]): Promise<number> {
+  if (serviceIds.length === 0) return 0;
+  const placeholders = serviceIds.map(() => "?").join(",");
+  const [rows] = await database.query<(RowDataPacket & { total: number })[]>(`SELECT COUNT(*) AS total FROM services WHERE organization_id = ? AND id IN (${placeholders})`, [organizationId, ...serviceIds]);
+  return rows[0].total;
+}

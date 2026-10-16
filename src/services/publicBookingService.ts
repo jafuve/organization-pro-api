@@ -1,0 +1,68 @@
+import { randomUUID } from "node:crypto";
+import { fromZonedTime } from "date-fns-tz";
+import { getDatabasePool } from "../db/pool.js";
+import { AppError } from "../middleware/errors.js";
+import * as notificationRepository from "../repositories/notificationRepository.js";
+import * as locationRepository from "../repositories/locationRepository.js";
+import * as publicRepository from "../repositories/publicBookingRepository.js";
+import * as scheduleRepository from "../repositories/scheduleRepository.js";
+import { createAppointment } from "./appointmentService.js";
+
+const sqlDate = (date: Date) => date.toISOString().slice(0, 19).replace("T", " ");
+const asDate = (value: string | Date) => value instanceof Date ? value : new Date(value.replace(" ", "T") + "Z");
+
+export async function publicConfiguration(slug: string) {
+  const database = getDatabasePool(); const organization = await publicRepository.findPublicOrganization(database, slug);
+  if (!organization) throw new AppError(404, "BOOKING_NOT_AVAILABLE", "Online booking is not available for this business.");
+  return { organization: { name: organization.brandName ?? organization.name, slug: organization.slug, timezone: organization.timezone, currencyCode: organization.currencyCode, policies: organization.bookingPolicies }, locations: await publicRepository.listPublicLocations(database, organization.id), services: await publicRepository.listPublicServices(database, organization.id) };
+}
+
+export async function publicAvailability(slug: string, input: { date: string; locationId: string; serviceId: string; professionalId?: string }) {
+  const database = getDatabasePool(); const organization = await publicRepository.findPublicOrganization(database, slug);
+  if (!organization) throw new AppError(404, "BOOKING_NOT_AVAILABLE", "Online booking is not available for this business.");
+  return availabilityForOrganization(organization, input);
+}
+
+export async function availabilityForOrganization(organization: { id: string; timezone: string }, input: { date: string; locationId: string; serviceId: string; professionalId?: string }) {
+  const database = getDatabasePool();
+  const location = await locationRepository.findLocation(database, organization.id, input.locationId);
+  if (!location || !location.active) throw new AppError(400, "INVALID_LOCATION", "Location is not available.");
+  const professionals = (await publicRepository.listProfessionalsForService(database, organization.id, input.serviceId)).filter((item) => !input.professionalId || item.id === input.professionalId);
+  const service = (await publicRepository.listPublicServices(database, organization.id)).find((item) => item.id === input.serviceId);
+  if (!service) throw new AppError(400, "INVALID_SERVICE", "Service is not available.");
+  const locationSchedules = await locationRepository.listSchedules(database, organization.id, input.locationId);
+  const slots = new Map<string, string[]>();
+  const weekday = new Date(`${input.date}T12:00:00Z`).getUTCDay();
+  const dayStartsAt = fromZonedTime(`${input.date}T00:00:00`, location.timezone);
+  const dayEndsAt = fromZonedTime(`${input.date}T23:59:59`, location.timezone);
+  for (const professional of professionals) {
+    const schedules = await scheduleRepository.listWeeklySchedules(database, organization.id, professional.id);
+    const locked = new Set((await publicRepository.lockedSlots(database, professional.id, sqlDate(dayStartsAt), sqlDate(dayEndsAt))).map((value) => sqlDate(asDate(value))));
+    const blocks = await publicRepository.blockedPeriods(database, organization.id, professional.id, input.locationId, sqlDate(dayStartsAt), sqlDate(dayEndsAt));
+    const available: string[] = [];
+    for (const schedule of schedules.filter((item) => item.locationId === input.locationId && item.weekday === weekday)) {
+      for (let point = fromZonedTime(`${input.date}T${schedule.startsAt}:00`, location.timezone); point < fromZonedTime(`${input.date}T${schedule.endsAt}:00`, location.timezone); point = new Date(point.getTime() + service.durationMinutes * 60_000)) {
+        const endsAt = new Date(point.getTime() + service.durationMinutes * 60_000);
+        if (endsAt > fromZonedTime(`${input.date}T${schedule.endsAt}:00`, location.timezone)) continue;
+        // Compare local wall-clock values; UTC values are not valid for locations outside UTC.
+        const localStart = new Intl.DateTimeFormat("en-CA", { timeZone: location.timezone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(point);
+        const localEnd = new Intl.DateTimeFormat("en-CA", { timeZone: location.timezone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(endsAt);
+        if (!locationSchedules.some((locationSchedule) => locationSchedule.weekday === weekday && locationSchedule.startsAt <= localStart && locationSchedule.endsAt >= localEnd)) continue;
+        const needed = Array.from({ length: service.durationMinutes / 15 }, (_, index) => sqlDate(new Date(point.getTime() + index * 15 * 60_000)));
+        if (needed.some((slot) => locked.has(slot))) continue;
+        if (blocks.some((block) => asDate(block.startsAt) < endsAt && asDate(block.endsAt) > point)) continue;
+        available.push(point.toISOString());
+      }
+    }
+    slots.set(professional.id, available);
+  }
+  return { professionals, slots: Object.fromEntries(slots) };
+}
+
+export async function createPublicBooking(slug: string, input: { locationId: string; professionalId: string; serviceId: string; startsAt: Date; customer: { fullName: string; email: string; phone?: string | null } }) {
+  const database = getDatabasePool(); const organization = await publicRepository.findPublicOrganization(database, slug);
+  if (!organization) throw new AppError(404, "BOOKING_NOT_AVAILABLE", "Online booking is not available for this business.");
+  const id = await createAppointment(organization.id, null, { ...input, customer: { fullName: input.customer.fullName, email: input.customer.email, phone: input.customer.phone ?? null, notes: null }, bookingSource: "public", initialStatus: "pending_confirmation" });
+  await notificationRepository.recordSimulatedNotification(database, { id: randomUUID(), organizationId: organization.id, appointmentId: id, recipient: input.customer.email, templateCode: "BOOKING_REQUEST_RECEIVED", payload: { appointmentId: id } });
+  return id;
+}

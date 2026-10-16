@@ -1,0 +1,19 @@
+import { Router } from "express";
+import { z } from "zod";
+import { getDatabasePool } from "../db/pool.js";
+import { requireRole } from "../middleware/authentication.js";
+import { AppError } from "../middleware/errors.js";
+import * as appointmentRepository from "../repositories/appointmentRepository.js";
+import { changeAppointmentStatus, createAppointment, moveAppointment } from "../services/appointmentService.js";
+
+const customerSchema = z.object({ fullName: z.string().trim().min(1).max(160), email: z.string().trim().email().max(254).nullable().optional(), phone: z.string().trim().max(40).nullable().optional(), notes: z.string().trim().max(5000).nullable().optional() });
+const createSchema = z.object({ locationId: z.string().uuid(), professionalId: z.string().uuid(), serviceId: z.string().uuid(), startsAt: z.string().datetime({ offset: true }), customerId: z.string().uuid().optional(), customer: customerSchema.optional(), notes: z.string().trim().max(5000).nullable().optional() }).refine((input) => Boolean(input.customerId || input.customer), { message: "Customer is required." });
+const moveSchema = z.object({ startsAt: z.string().datetime({ offset: true }), professionalId: z.string().uuid().optional() });
+const listSchema = z.object({ from: z.string().datetime({ offset: true }), to: z.string().datetime({ offset: true }), locationId: z.string().uuid().optional() });
+const statusSchema = z.object({ status: z.enum(["confirmed", "cancelled", "completed", "no_show"]) });
+
+export const appointmentsRouter = Router();
+appointmentsRouter.get("/appointments", async (request, response, next) => { try { const input = listSchema.parse(request.query); const professionalId = request.authentication!.role === "professional" ? request.authentication!.professionalId ?? undefined : undefined; if (request.authentication!.role === "professional" && !professionalId) throw new AppError(403, "FORBIDDEN", "This account is not linked to a professional profile."); response.json({ appointments: await appointmentRepository.listAppointments(getDatabasePool(), request.authentication!.organizationId, input.from, input.to, input.locationId, professionalId) }); } catch (error) { next(error instanceof z.ZodError ? new AppError(400, "VALIDATION_ERROR", "Invalid calendar range.") : error); } });
+appointmentsRouter.post("/appointments", requireRole("owner", "manager"), async (request, response, next) => { try { const input = createSchema.parse(request.body); response.status(201).json({ id: await createAppointment(request.authentication!.organizationId, request.authentication!.userId, { ...input, startsAt: new Date(input.startsAt), customer: input.customer ? { email: null, phone: null, notes: null, ...input.customer } : undefined }) }); } catch (error) { next(error instanceof z.ZodError ? new AppError(400, "VALIDATION_ERROR", "Invalid appointment data.") : error); } });
+appointmentsRouter.patch("/appointments/:id/schedule", requireRole("owner", "manager"), async (request, response, next) => { try { const input = moveSchema.parse(request.body); await moveAppointment(request.authentication!.organizationId, request.authentication!.userId, z.string().uuid().parse(request.params.id), new Date(input.startsAt), input.professionalId); response.sendStatus(204); } catch (error) { next(error instanceof z.ZodError ? new AppError(400, "VALIDATION_ERROR", "Invalid schedule data.") : error); } });
+appointmentsRouter.patch("/appointments/:id/status", requireRole("owner", "manager"), async (request, response, next) => { try { await changeAppointmentStatus(request.authentication!.organizationId, request.authentication!.userId, z.string().uuid().parse(request.params.id), statusSchema.parse(request.body).status); response.sendStatus(204); } catch (error) { next(error instanceof z.ZodError ? new AppError(400, "VALIDATION_ERROR", "Invalid status data.") : error); } });
