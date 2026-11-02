@@ -1,20 +1,24 @@
 import type { ResultSetHeader, RowDataPacket } from "mysql2";
 import type { Queryable } from "../db/pool.js";
 
-export type Service = { id: string; name: string; description: string | null; durationMinutes: number; price: number; active: boolean };
+export type Service = { id: string; name: string; description: string | null; durationMinutes: number; price: number; active: boolean; categoryId: string; categoryName: string };
 
 export async function listServices(database: Queryable, organizationId: string): Promise<Service[]> {
   const [rows] = await database.execute<(RowDataPacket & Service)[]>(
-    "SELECT id, name, description, duration_minutes AS durationMinutes, price, active FROM services WHERE organization_id = ? ORDER BY name", [organizationId]
+    `SELECT service.id, service.name, service.description, service.duration_minutes AS durationMinutes, service.price, service.active,
+      service.category_id AS categoryId, category.name AS categoryName
+    FROM services AS service
+    JOIN service_categories AS category ON category.id = service.category_id
+    WHERE service.organization_id = ? ORDER BY category.name, service.name`, [organizationId]
   );
   return rows;
 }
 
-export async function createService(database: Queryable, input: Service & { organizationId: string }): Promise<void> {
-  await database.execute("INSERT INTO services (id, organization_id, name, description, duration_minutes, price, active) VALUES (?, ?, ?, ?, ?, ?, ?)", [input.id, input.organizationId, input.name, input.description, input.durationMinutes, input.price, input.active]);
+export async function createService(database: Queryable, input: Omit<Service, "categoryName"> & { organizationId: string }): Promise<void> {
+  await database.execute("INSERT INTO services (id, organization_id, category_id, name, description, duration_minutes, price, active) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", [input.id, input.organizationId, input.categoryId, input.name, input.description, input.durationMinutes, input.price, input.active]);
 }
 
-export async function updateService(database: Queryable, organizationId: string, id: string, input: Partial<Omit<Service, "id">>): Promise<boolean> {
+export async function updateService(database: Queryable, organizationId: string, id: string, input: Partial<Omit<Service, "id" | "categoryName">>): Promise<boolean> {
   const assignments: string[] = [];
   const values: (string | number | boolean | null)[] = [];
   if (input.name !== undefined) { assignments.push("name = ?"); values.push(input.name); }
@@ -22,6 +26,7 @@ export async function updateService(database: Queryable, organizationId: string,
   if (input.durationMinutes !== undefined) { assignments.push("duration_minutes = ?"); values.push(input.durationMinutes); }
   if (input.price !== undefined) { assignments.push("price = ?"); values.push(input.price); }
   if (input.active !== undefined) { assignments.push("active = ?"); values.push(input.active); }
+  if (input.categoryId !== undefined) { assignments.push("category_id = ?"); values.push(input.categoryId); }
   if (assignments.length === 0) return false;
   const [result] = await database.execute<ResultSetHeader>(
     `UPDATE services SET ${assignments.join(", ")} WHERE id = ? AND organization_id = ?`,

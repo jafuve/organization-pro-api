@@ -38,7 +38,7 @@ async function assignLocks(connection: PoolConnection, appointmentId: string, pr
   }
 }
 
-type CreateInput = { locationId: string; professionalId: string; serviceId: string; startsAt: Date; customerId?: string; customer?: Omit<customerRepository.Customer, "id">; notes?: string | null; bookingSource?: "staff" | "public"; initialStatus?: "confirmed" | "pending_confirmation" };
+type CreateInput = { locationId: string; professionalId: string; serviceId: string; startsAt: Date; customerId?: string; customer?: Omit<customerRepository.Customer, "id" | "customerNumber" | "status">; notes?: string | null; bookingSource?: "staff" | "public"; initialStatus?: "confirmed" | "pending_confirmation" };
 
 export async function createAppointment(organizationId: string, actorUserId: string | null, input: CreateInput): Promise<string> {
   const database = getDatabasePool();
@@ -55,7 +55,7 @@ export async function createAppointment(organizationId: string, actorUserId: str
     if (customerId && !(await customerRepository.findCustomer(connection, organizationId, customerId))) throw new AppError(404, "CUSTOMER_NOT_FOUND", "Customer not found.");
     if (!customerId && input.customer) customerId = (await customerRepository.createCustomer(connection, organizationId, input.customer)).id;
     if (!customerId) throw new AppError(400, "CUSTOMER_REQUIRED", "A customer is required.");
-    await appointmentRepository.insertAppointment(connection, { id, organizationId, locationId: input.locationId, customerId, professionalId: input.professionalId, serviceId: service.id, status: input.initialStatus ?? "confirmed", startsAt: startsAtSql, endsAt: endsAtSql, serviceName: service.name, durationMinutes: service.durationMinutes, price: service.price, bookingSource: input.bookingSource ?? "staff", notes: input.notes ?? null, createdByUserId: actorUserId });
+    await appointmentRepository.insertAppointment(connection, { id, organizationId, locationId: input.locationId, customerId, professionalId: input.professionalId, serviceId: service.id, status: input.initialStatus ?? "pending_confirmation", startsAt: startsAtSql, endsAt: endsAtSql, serviceName: service.name, durationMinutes: service.durationMinutes, price: service.price, bookingSource: input.bookingSource ?? "staff", notes: input.notes ?? null, createdByUserId: actorUserId });
     await assignLocks(connection, id, input.professionalId, input.startsAt, endsAt);
     await appointmentRepository.insertEvent(connection, { id: randomUUID(), appointmentId: id, actorUserId, eventType: "APPOINTMENT_CREATED", payload: { startsAt: startsAtSql, endsAt: endsAtSql, source: input.bookingSource ?? "staff" } });
   });

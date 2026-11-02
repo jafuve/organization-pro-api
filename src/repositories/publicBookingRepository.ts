@@ -33,9 +33,9 @@ export async function listProfessionalsForService(database: Queryable, organizat
   return rows;
 }
 
-export async function lockedSlots(database: Queryable, professionalId: string, from: string, to: string): Promise<string[]> {
-  const [rows] = await database.execute<(RowDataPacket & { slot: string })[]>("SELECT slot_starts_at AS slot FROM appointment_slot_locks WHERE professional_id = ? AND slot_starts_at >= ? AND slot_starts_at < ?", [professionalId, from, to]);
-  return rows.map((row) => String(row.slot));
+export async function lockedSlots(database: Queryable, professionalId: string, from: string, to: string): Promise<(string | Date)[]> {
+  const [rows] = await database.execute<(RowDataPacket & { slot: string | Date })[]>("SELECT slot_starts_at AS slot FROM appointment_slot_locks WHERE professional_id = ? AND slot_starts_at >= ? AND slot_starts_at < ?", [professionalId, from, to]);
+  return rows.map((row) => row.slot);
 }
 
 export async function blockedPeriods(database: Queryable, organizationId: string, professionalId: string, locationId: string, from: string, to: string): Promise<{ startsAt: string; endsAt: string }[]> {

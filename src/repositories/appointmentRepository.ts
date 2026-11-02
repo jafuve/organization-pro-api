@@ -4,6 +4,21 @@ import type { Queryable } from "../db/pool.js";
 export type AppointmentStatus = "pending_confirmation" | "confirmed" | "cancelled" | "completed" | "no_show";
 export type Appointment = { id: string; locationId: string; customerId: string; customerName: string; professionalId: string; professionalName: string; serviceId: string | null; serviceName: string; durationMinutes: number; price: number; status: AppointmentStatus; startsAt: string; endsAt: string; bookingSource: "staff" | "public"; notes: string | null };
 export type AppointmentService = { id: string; name: string; durationMinutes: number; price: number };
+export type AppointmentOverview = { upcoming: number; needsClosure: number; completedToday: number; noShowToday: number };
+export type AppointmentEvent = { id: string; eventType: string; payload: Record<string, unknown>; createdAt: string; actorName: string | null };
+
+export async function getAppointmentOverview(database: Queryable, organizationId: string): Promise<AppointmentOverview> {
+  const [rows] = await database.execute<(RowDataPacket & AppointmentOverview)[]>(
+    `SELECT
+       SUM(CASE WHEN status IN ('confirmed', 'pending_confirmation') AND starts_at > UTC_TIMESTAMP() THEN 1 ELSE 0 END) AS upcoming,
+       SUM(CASE WHEN status IN ('confirmed', 'pending_confirmation') AND ends_at < UTC_TIMESTAMP() THEN 1 ELSE 0 END) AS needsClosure,
+       SUM(CASE WHEN status = 'completed' AND DATE(ends_at) = UTC_DATE() THEN 1 ELSE 0 END) AS completedToday,
+       SUM(CASE WHEN status = 'no_show' AND DATE(ends_at) = UTC_DATE() THEN 1 ELSE 0 END) AS noShowToday
+       FROM appointments WHERE organization_id = ?`, [organizationId]
+  );
+  const row = rows[0];
+  return { upcoming: Number(row?.upcoming ?? 0), needsClosure: Number(row?.needsClosure ?? 0), completedToday: Number(row?.completedToday ?? 0), noShowToday: Number(row?.noShowToday ?? 0) };
+}
 
 export async function findEligibleService(database: Queryable, organizationId: string, professionalId: string, serviceId: string): Promise<AppointmentService | undefined> {
   const [rows] = await database.execute<(RowDataPacket & AppointmentService)[]>(
@@ -19,7 +34,7 @@ export async function findEligibleService(database: Queryable, organizationId: s
 
 export async function listAppointments(database: Queryable, organizationId: string, from: string, to: string, locationId?: string, professionalId?: string): Promise<Appointment[]> {
   const [rows] = await database.execute<(RowDataPacket & Appointment)[]>(
-    `SELECT a.id, a.location_id AS locationId, a.customer_id AS customerId, c.full_name AS customerName,
+    `SELECT a.id, a.location_id AS locationId, a.customer_id AS customerId, CONCAT(c.first_name, ' ', c.last_name) AS customerName,
             a.professional_id AS professionalId, p.display_name AS professionalName, a.service_id AS serviceId,
             a.service_name_snapshot AS serviceName, a.duration_minutes_snapshot AS durationMinutes,
             a.price_snapshot AS price, a.status, a.starts_at AS startsAt, a.ends_at AS endsAt,
@@ -33,7 +48,7 @@ export async function listAppointments(database: Queryable, organizationId: stri
 
 export async function findAppointmentForUpdate(database: Queryable, organizationId: string, id: string): Promise<Appointment | undefined> {
   const [rows] = await database.execute<(RowDataPacket & Appointment)[]>(
-    `SELECT a.id, a.location_id AS locationId, a.customer_id AS customerId, c.full_name AS customerName,
+    `SELECT a.id, a.location_id AS locationId, a.customer_id AS customerId, CONCAT(c.first_name, ' ', c.last_name) AS customerName,
             a.professional_id AS professionalId, p.display_name AS professionalName, a.service_id AS serviceId,
             a.service_name_snapshot AS serviceName, a.duration_minutes_snapshot AS durationMinutes,
             a.price_snapshot AS price, a.status, a.starts_at AS startsAt, a.ends_at AS endsAt,
@@ -44,9 +59,22 @@ export async function findAppointmentForUpdate(database: Queryable, organization
   return rows[0];
 }
 
+export async function findAppointment(database: Queryable, organizationId: string, id: string): Promise<Appointment | undefined> {
+  const [rows] = await database.execute<(RowDataPacket & Appointment)[]>(
+    `SELECT a.id, a.location_id AS locationId, a.customer_id AS customerId, CONCAT(c.first_name, ' ', c.last_name) AS customerName,
+            a.professional_id AS professionalId, p.display_name AS professionalName, a.service_id AS serviceId,
+            a.service_name_snapshot AS serviceName, a.duration_minutes_snapshot AS durationMinutes,
+            a.price_snapshot AS price, a.status, a.starts_at AS startsAt, a.ends_at AS endsAt,
+            a.booking_source AS bookingSource, a.notes
+       FROM appointments a JOIN customers c ON c.id = a.customer_id JOIN professionals p ON p.id = a.professional_id
+      WHERE a.organization_id = ? AND a.id = ?`, [organizationId, id]
+  );
+  return rows[0];
+}
+
 export async function listAppointmentsForCustomer(database: Queryable, organizationId: string, customerId: string): Promise<Appointment[]> {
   const [rows] = await database.execute<(RowDataPacket & Appointment)[]>(
-    `SELECT a.id, a.location_id AS locationId, a.customer_id AS customerId, c.full_name AS customerName,
+    `SELECT a.id, a.location_id AS locationId, a.customer_id AS customerId, CONCAT(c.first_name, ' ', c.last_name) AS customerName,
             a.professional_id AS professionalId, p.display_name AS professionalName, a.service_id AS serviceId,
             a.service_name_snapshot AS serviceName, a.duration_minutes_snapshot AS durationMinutes,
             a.price_snapshot AS price, a.status, a.starts_at AS startsAt, a.ends_at AS endsAt,
@@ -81,6 +109,17 @@ export async function updateAppointmentStatus(database: Queryable, id: string, s
 
 export async function insertEvent(database: Queryable, input: { id: string; appointmentId: string; actorUserId: string | null; eventType: string; payload: Record<string, unknown> }): Promise<void> {
   await database.execute("INSERT INTO appointment_events (id, appointment_id, actor_user_id, event_type, payload) VALUES (?, ?, ?, ?, ?)", [input.id, input.appointmentId, input.actorUserId, input.eventType, JSON.stringify(input.payload)]);
+}
+
+export async function listAppointmentEvents(database: Queryable, organizationId: string, appointmentId: string): Promise<AppointmentEvent[]> {
+  const [rows] = await database.execute<(RowDataPacket & Omit<AppointmentEvent, "payload"> & { payload: string | Record<string, unknown> })[]>(
+    `SELECT e.id, e.event_type AS eventType, e.payload,
+            DATE_FORMAT(e.created_at, '%Y-%m-%dT%H:%i:%s') AS createdAt, u.full_name AS actorName
+       FROM appointment_events e JOIN appointments a ON a.id = e.appointment_id
+       LEFT JOIN users u ON u.id = e.actor_user_id
+      WHERE a.organization_id = ? AND e.appointment_id = ? ORDER BY e.created_at DESC`, [organizationId, appointmentId]
+  );
+  return rows.map((row) => ({ ...row, payload: typeof row.payload === "string" ? JSON.parse(row.payload) as Record<string, unknown> : row.payload }));
 }
 
 export async function hasBlock(database: Queryable, organizationId: string, professionalId: string, locationId: string, startsAt: string, endsAt: string): Promise<boolean> {

@@ -14,10 +14,12 @@ await withTransaction(database, async (connection) => {
   const organizationId = randomUUID();
   const userId = randomUUID();
   const locationId = randomUUID();
+  const categoryId = randomUUID();
   await connection.execute(
     "INSERT INTO organizations (id, name, slug, timezone, currency_code, booking_policies) VALUES (?, ?, ?, 'America/Guatemala', 'GTQ', ?)",
     [organizationId, environment.BOOTSTRAP_ORGANIZATION_NAME, environment.BOOTSTRAP_ORGANIZATION_SLUG, JSON.stringify({ cancellationHours: 24, rescheduleHours: 24 })]
   );
+  await connection.execute("INSERT INTO service_categories (id, organization_id, name) VALUES (?, ?, 'Otros')", [categoryId, organizationId]);
   await connection.execute("INSERT INTO locations (id, organization_id, name, timezone) VALUES (?, ?, 'Principal', 'America/Guatemala')", [locationId, organizationId]);
   await connection.execute(
     "INSERT INTO users (id, organization_id, full_name, email, password_hash, role, status) VALUES (?, ?, ?, ?, ?, 'owner', 'active')",

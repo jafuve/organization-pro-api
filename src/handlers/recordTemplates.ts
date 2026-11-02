@@ -1,0 +1,109 @@
+import { Router } from "express";
+import { z } from "zod";
+import { getDatabasePool } from "../db/pool.js";
+import { requireRole } from "../middleware/authentication.js";
+import { AppError } from "../middleware/errors.js";
+import * as recordTemplateRepository from "../repositories/recordTemplateRepository.js";
+import * as recordTemplateService from "../services/recordTemplateService.js";
+
+const idSchema = z.string().uuid();
+const fieldTypeSchema = z.enum(["short_text", "long_text", "integer", "decimal", "boolean", "date", "single_select", "multi_select"]);
+const optionSchema = z.object({ id: z.string().trim().min(1).max(100), label: z.string().trim().min(1).max(255), position: z.number().int().min(0) });
+const fieldSchema = z.object({
+  key: z.string().trim().regex(/^[a-z][a-z0-9_]{0,99}$/), label: z.string().trim().min(1).max(255), fieldType: fieldTypeSchema,
+  required: z.boolean(), options: z.array(optionSchema).max(100), position: z.number().int().min(0),
+  helpText: z.string().trim().max(5000).nullable(), placeholder: z.string().trim().max(255).nullable()
+}).superRefine((field, context) => {
+  const isSelect = field.fieldType === "single_select" || field.fieldType === "multi_select";
+  if (isSelect && field.options.length === 0) context.addIssue({ code: z.ZodIssueCode.custom, message: "Select fields require options.", path: ["options"] });
+  if (!isSelect && field.options.length > 0) context.addIssue({ code: z.ZodIssueCode.custom, message: "Only select fields can have options.", path: ["options"] });
+  if (new Set(field.options.map((option) => option.id)).size !== field.options.length) context.addIssue({ code: z.ZodIssueCode.custom, message: "Option ids must be unique.", path: ["options"] });
+  if (new Set(field.options.map((option) => option.position)).size !== field.options.length) context.addIssue({ code: z.ZodIssueCode.custom, message: "Option positions must be unique.", path: ["options"] });
+});
+const draftSchema = z.object({
+  changeKind: z.enum(["structural", "cosmetic"]).default("structural"),
+  sections: z.array(z.object({ title: z.string().trim().min(1).max(160), position: z.number().int().min(0), fields: z.array(fieldSchema).max(100) })).max(100)
+}).superRefine((draft, context) => {
+  if (new Set(draft.sections.map((section) => section.position)).size !== draft.sections.length) context.addIssue({ code: z.ZodIssueCode.custom, message: "Section positions must be unique.", path: ["sections"] });
+  const keys = draft.sections.flatMap((section) => section.fields.map((field) => field.key));
+  if (new Set(keys).size !== keys.length) context.addIssue({ code: z.ZodIssueCode.custom, message: "Field keys must be unique within a version.", path: ["sections"] });
+  for (const [sectionIndex, section] of draft.sections.entries()) {
+    if (new Set(section.fields.map((field) => field.position)).size !== section.fields.length) context.addIssue({ code: z.ZodIssueCode.custom, message: "Field positions must be unique within a section.", path: ["sections", sectionIndex, "fields"] });
+  }
+});
+const createSchema = z.object({ name: z.string().trim().min(1).max(160) });
+const updateSchema = z.object({ name: z.string().trim().min(1).max(160).optional(), status: z.literal("active").optional() }).refine((input) => Object.keys(input).length > 0);
+const professionalIdsSchema = z.object({ professionalIds: z.array(z.string().uuid()).max(500) });
+
+function validationError(error: unknown, message: string): unknown {
+  return error instanceof z.ZodError ? new AppError(400, "VALIDATION_ERROR", message) : error;
+}
+
+export const recordTemplatesRouter = Router();
+recordTemplatesRouter.use(requireRole("owner", "manager"));
+
+recordTemplatesRouter.get("/record-templates", async (request, response, next) => {
+  try { response.json({ templates: await recordTemplateRepository.listRecordTemplates(getDatabasePool(), request.authentication!.organizationId) }); } catch (error) { next(error); }
+});
+
+recordTemplatesRouter.post("/record-templates", async (request, response, next) => {
+  try {
+    const input = createSchema.parse(request.body);
+    const id = await recordTemplateService.createRecordTemplate(getDatabasePool(), request.authentication!.organizationId, request.authentication!.userId, input.name);
+    response.status(201).json({ id });
+  } catch (error) { next(validationError(error, "Invalid record template data.")); }
+});
+
+recordTemplatesRouter.get("/record-templates/:id", async (request, response, next) => {
+  try {
+    const id = idSchema.parse(request.params.id);
+    const organizationId = request.authentication!.organizationId;
+    const template = await recordTemplateRepository.findRecordTemplate(getDatabasePool(), organizationId, id);
+    if (!template) throw new AppError(404, "TEMPLATE_NOT_FOUND", "Record template not found.");
+    const versions = await recordTemplateRepository.listRecordTemplateVersions(getDatabasePool(), organizationId, id);
+    const draft = versions.find((version) => version.status === "draft");
+    const previewVersion = draft ?? versions.find((version) => version.id === template.currentVersionId);
+    response.json({ template, versions, preview: previewVersion ? await recordTemplateRepository.findRecordTemplateSchema(getDatabasePool(), organizationId, id, previewVersion.id) : null });
+  } catch (error) { next(validationError(error, "Invalid record template id.")); }
+});
+
+recordTemplatesRouter.patch("/record-templates/:id", async (request, response, next) => {
+  try {
+    const id = idSchema.parse(request.params.id);
+    const input = updateSchema.parse(request.body);
+    const context = request.authentication!;
+    if (input.name) await recordTemplateService.renameRecordTemplate(getDatabasePool(), context.organizationId, id, context.userId, input.name);
+    if (input.status === "active") await recordTemplateService.reactivateRecordTemplate(getDatabasePool(), context.organizationId, id, context.userId);
+    response.sendStatus(204);
+  } catch (error) { next(validationError(error, "Invalid record template update.")); }
+});
+
+recordTemplatesRouter.put("/record-templates/:id/draft", async (request, response, next) => {
+  try {
+    const id = idSchema.parse(request.params.id);
+    const input = draftSchema.parse(request.body);
+    const result = await recordTemplateService.saveRecordTemplateDraft(getDatabasePool(), request.authentication!.organizationId, id, request.authentication!.userId, { sections: input.sections }, input.changeKind);
+    response.json(result);
+  } catch (error) { next(validationError(error, "Invalid record template draft.")); }
+});
+
+recordTemplatesRouter.post("/record-templates/:id/publish", async (request, response, next) => {
+  try {
+    await recordTemplateService.publishRecordTemplate(getDatabasePool(), request.authentication!.organizationId, idSchema.parse(request.params.id), request.authentication!.userId);
+    response.sendStatus(204);
+  } catch (error) { next(validationError(error, "Invalid record template id.")); }
+});
+
+recordTemplatesRouter.post("/record-templates/:id/archive", async (request, response, next) => {
+  try {
+    await recordTemplateService.archiveRecordTemplate(getDatabasePool(), request.authentication!.organizationId, idSchema.parse(request.params.id), request.authentication!.userId);
+    response.sendStatus(204);
+  } catch (error) { next(validationError(error, "Invalid record template id.")); }
+});
+
+recordTemplatesRouter.put("/record-templates/:id/professionals", async (request, response, next) => {
+  try {
+    await recordTemplateService.setRecordTemplateProfessionals(getDatabasePool(), request.authentication!.organizationId, idSchema.parse(request.params.id), request.authentication!.userId, professionalIdsSchema.parse(request.body).professionalIds);
+    response.sendStatus(204);
+  } catch (error) { next(validationError(error, "Invalid template professionals.")); }
+});

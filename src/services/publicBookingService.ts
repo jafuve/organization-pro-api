@@ -9,7 +9,10 @@ import * as scheduleRepository from "../repositories/scheduleRepository.js";
 import { createAppointment } from "./appointmentService.js";
 
 const sqlDate = (date: Date) => date.toISOString().slice(0, 19).replace("T", " ");
-const asDate = (value: string | Date) => value instanceof Date ? value : new Date(value.replace(" ", "T") + "Z");
+const asDate = (value: string | Date) => {
+  if (value instanceof Date) return value;
+  return /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(value) ? new Date(value.replace(" ", "T") + "Z") : new Date(value);
+};
 
 export async function publicConfiguration(slug: string) {
   const database = getDatabasePool(); const organization = await publicRepository.findPublicOrganization(database, slug);
@@ -59,10 +62,10 @@ export async function availabilityForOrganization(organization: { id: string; ti
   return { professionals, slots: Object.fromEntries(slots) };
 }
 
-export async function createPublicBooking(slug: string, input: { locationId: string; professionalId: string; serviceId: string; startsAt: Date; customer: { fullName: string; email: string; phone?: string | null } }) {
+export async function createPublicBooking(slug: string, input: { locationId: string; professionalId: string; serviceId: string; startsAt: Date; customer: { firstName: string; lastName: string; email: string; phone?: string | null } }) {
   const database = getDatabasePool(); const organization = await publicRepository.findPublicOrganization(database, slug);
   if (!organization) throw new AppError(404, "BOOKING_NOT_AVAILABLE", "Online booking is not available for this business.");
-  const id = await createAppointment(organization.id, null, { ...input, customer: { fullName: input.customer.fullName, email: input.customer.email, phone: input.customer.phone ?? null, notes: null }, bookingSource: "public", initialStatus: "pending_confirmation" });
+  const id = await createAppointment(organization.id, null, { ...input, customer: { firstName: input.customer.firstName, lastName: input.customer.lastName, birthDate: null, identityDocument: null, gender: null, email: input.customer.email, phone: input.customer.phone ?? null, address: null, locality: null, city: null, notes: null }, bookingSource: "public", initialStatus: "pending_confirmation" });
   await notificationRepository.recordSimulatedNotification(database, { id: randomUUID(), organizationId: organization.id, appointmentId: id, recipient: input.customer.email, templateCode: "BOOKING_REQUEST_RECEIVED", payload: { appointmentId: id } });
   return id;
 }

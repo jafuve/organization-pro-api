@@ -1,24 +1,33 @@
 import type { ResultSetHeader, RowDataPacket } from "mysql2";
 import type { Queryable } from "../db/pool.js";
 
-export type Professional = { id: string; displayName: string; color: string; active: boolean; userId: string | null; userEmail: string | null };
+export type Professional = { id: string; displayName: string; color: string; active: boolean; userId: string | null; userEmail: string | null; locationIds: string[] };
+type ProfessionalRow = Omit<Professional, "locationIds"> & { locationIds: string | null };
 
 export async function listProfessionals(database: Queryable, organizationId: string): Promise<Professional[]> {
-  const [rows] = await database.execute<(RowDataPacket & Professional)[]>(
-    `SELECT p.id, p.display_name AS displayName, p.color, p.active, p.user_id AS userId, u.email AS userEmail
+  const [rows] = await database.execute<(RowDataPacket & ProfessionalRow)[]>(
+    `SELECT p.id, p.display_name AS displayName, p.color, p.active, p.user_id AS userId, u.email AS userEmail,
+            GROUP_CONCAT(DISTINCT ps.location_id) AS locationIds
        FROM professionals p LEFT JOIN users u ON u.id = p.user_id
-      WHERE p.organization_id = ? ORDER BY p.display_name`, [organizationId]
+       LEFT JOIN professional_schedules ps ON ps.professional_id = p.id
+      WHERE p.organization_id = ?
+      GROUP BY p.id, p.display_name, p.color, p.active, p.user_id, u.email
+      ORDER BY p.display_name`, [organizationId]
   );
-  return rows;
+  return rows.map((row) => ({ ...row, locationIds: row.locationIds ? row.locationIds.split(",") : [] }));
 }
 
 export async function findProfessional(database: Queryable, organizationId: string, id: string): Promise<Professional | undefined> {
-  const [rows] = await database.execute<(RowDataPacket & Professional)[]>(
-    `SELECT p.id, p.display_name AS displayName, p.color, p.active, p.user_id AS userId, u.email AS userEmail
+  const [rows] = await database.execute<(RowDataPacket & ProfessionalRow)[]>(
+    `SELECT p.id, p.display_name AS displayName, p.color, p.active, p.user_id AS userId, u.email AS userEmail,
+            GROUP_CONCAT(DISTINCT ps.location_id) AS locationIds
        FROM professionals p LEFT JOIN users u ON u.id = p.user_id
-      WHERE p.organization_id = ? AND p.id = ?`, [organizationId, id]
+       LEFT JOIN professional_schedules ps ON ps.professional_id = p.id
+      WHERE p.organization_id = ? AND p.id = ?
+      GROUP BY p.id, p.display_name, p.color, p.active, p.user_id, u.email`, [organizationId, id]
   );
-  return rows[0];
+  const professional = rows[0];
+  return professional ? { ...professional, locationIds: professional.locationIds ? professional.locationIds.split(",") : [] } : undefined;
 }
 
 export async function listServiceIds(database: Queryable, organizationId: string, professionalId: string): Promise<string[]> {
@@ -30,7 +39,7 @@ export async function listServiceIds(database: Queryable, organizationId: string
   return rows.map((row) => row.serviceId);
 }
 
-export async function createProfessional(database: Queryable, input: Professional & { organizationId: string }): Promise<void> {
+export async function createProfessional(database: Queryable, input: Omit<Professional, "locationIds"> & { organizationId: string }): Promise<void> {
   await database.execute("INSERT INTO professionals (id, organization_id, user_id, display_name, color, active) VALUES (?, ?, ?, ?, ?, ?)", [input.id, input.organizationId, input.userId, input.displayName, input.color, input.active]);
 }
 
