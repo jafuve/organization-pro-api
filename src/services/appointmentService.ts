@@ -6,6 +6,10 @@ import * as appointmentRepository from "../repositories/appointmentRepository.js
 import * as customerRepository from "../repositories/customerRepository.js";
 import * as locationRepository from "../repositories/locationRepository.js";
 import * as scheduleRepository from "../repositories/scheduleRepository.js";
+import * as professionalRepository from "../repositories/professionalRepository.js";
+import * as serviceRepository from "../repositories/serviceRepository.js";
+import * as customerRecordRepository from "../repositories/customerRecordRepository.js";
+import * as recordTemplateRepository from "../repositories/recordTemplateRepository.js";
 import { slotStartsBetween, toSqlDate } from "./slotCalculator.js";
 
 const sqlDate = toSqlDate;
@@ -29,6 +33,27 @@ async function assertWithinWorkingHours(organizationId: string, professionalId: 
   if (!locationSchedules.some((schedule) => schedule.weekday === start.weekday && schedule.startsAt <= start.time && schedule.endsAt >= end.time)) throw new AppError(409, "OUTSIDE_LOCATION_HOURS", "The selected time is outside this location's working hours.");
 }
 
+async function assertBookableEntities(organizationId: string, locationId: string, professionalId: string, serviceId: string): Promise<void> {
+  const database = getDatabasePool();
+  const [location, professional, service] = await Promise.all([
+    locationRepository.findLocation(database, organizationId, locationId),
+    professionalRepository.findProfessional(database, organizationId, professionalId),
+    serviceRepository.findService(database, organizationId, serviceId)
+  ]);
+  if (!location) throw new AppError(400, "INVALID_LOCATION", "Location does not belong to this organization.");
+  if (!location.active) throw new AppError(409, "LOCATION_INACTIVE", "Archived locations cannot be used for new appointments.");
+  if (!professional) throw new AppError(400, "INVALID_PROFESSIONAL", "Professional does not belong to this organization.");
+  if (!professional.active) throw new AppError(409, "PROFESSIONAL_INACTIVE", "Archived professionals cannot receive new appointments.");
+  if (!service) throw new AppError(400, "INVALID_SERVICE", "Service does not belong to this organization.");
+  if (!service.active) throw new AppError(409, "SERVICE_INACTIVE", "Archived services cannot be used for new appointments.");
+}
+
+async function priceAtAppointmentStart(organizationId: string, serviceId: string, startsAt: Date, timezone: string, fallbackPrice: number): Promise<number> {
+  const local = localDayAndTime(startsAt, timezone);
+  const rules = await serviceRepository.listPriceRules(getDatabasePool(), organizationId, serviceId);
+  return rules.find((rule) => rule.weekday === local.weekday && rule.startsAt <= local.time && rule.endsAt > local.time)?.price ?? fallbackPrice;
+}
+
 async function assignLocks(connection: PoolConnection, appointmentId: string, professionalId: string, startsAt: Date, endsAt: Date): Promise<void> {
   try { await appointmentRepository.replaceSlotLocks(connection, appointmentId, professionalId, slotStartsBetween(startsAt, endsAt)); }
   catch (error) {
@@ -42,9 +67,12 @@ type CreateInput = { locationId: string; professionalId: string; serviceId: stri
 
 export async function createAppointment(organizationId: string, actorUserId: string | null, input: CreateInput): Promise<string> {
   const database = getDatabasePool();
-  if (!(await locationRepository.belongsToOrganization(database, input.locationId, organizationId))) throw new AppError(400, "INVALID_LOCATION", "Location does not belong to this organization.");
+  await assertBookableEntities(organizationId, input.locationId, input.professionalId, input.serviceId);
   const service = await appointmentRepository.findEligibleService(database, organizationId, input.professionalId, input.serviceId);
   if (!service) throw new AppError(400, "INVALID_SERVICE_PROFESSIONAL", "This professional cannot perform the selected service.");
+  const location = await locationRepository.findLocation(database, organizationId, input.locationId);
+  if (!location) throw new AppError(400, "INVALID_LOCATION", "Location does not belong to this organization.");
+  const price = await priceAtAppointmentStart(organizationId, input.serviceId, input.startsAt, location.timezone, service.price);
   const endsAt = new Date(input.startsAt.getTime() + service.durationMinutes * 60_000);
   const startsAtSql = sqlDate(input.startsAt); const endsAtSql = sqlDate(endsAt);
   await assertWithinWorkingHours(organizationId, input.professionalId, input.locationId, input.startsAt, endsAt);
@@ -55,7 +83,7 @@ export async function createAppointment(organizationId: string, actorUserId: str
     if (customerId && !(await customerRepository.findCustomer(connection, organizationId, customerId))) throw new AppError(404, "CUSTOMER_NOT_FOUND", "Customer not found.");
     if (!customerId && input.customer) customerId = (await customerRepository.createCustomer(connection, organizationId, input.customer)).id;
     if (!customerId) throw new AppError(400, "CUSTOMER_REQUIRED", "A customer is required.");
-    await appointmentRepository.insertAppointment(connection, { id, organizationId, locationId: input.locationId, customerId, professionalId: input.professionalId, serviceId: service.id, status: input.initialStatus ?? "pending_confirmation", startsAt: startsAtSql, endsAt: endsAtSql, serviceName: service.name, durationMinutes: service.durationMinutes, price: service.price, bookingSource: input.bookingSource ?? "staff", notes: input.notes ?? null, createdByUserId: actorUserId });
+    await appointmentRepository.insertAppointment(connection, { id, organizationId, locationId: input.locationId, customerId, professionalId: input.professionalId, serviceId: service.id, status: input.initialStatus ?? "pending_confirmation", startsAt: startsAtSql, endsAt: endsAtSql, serviceName: service.name, durationMinutes: service.durationMinutes, price, bookingSource: input.bookingSource ?? "staff", notes: input.notes ?? null, createdByUserId: actorUserId });
     await assignLocks(connection, id, input.professionalId, input.startsAt, endsAt);
     await appointmentRepository.insertEvent(connection, { id: randomUUID(), appointmentId: id, actorUserId, eventType: "APPOINTMENT_CREATED", payload: { startsAt: startsAtSql, endsAt: endsAtSql, source: input.bookingSource ?? "staff" } });
   });
@@ -69,6 +97,8 @@ export async function moveAppointment(organizationId: string, actorUserId: strin
     if (!appointment) throw new AppError(404, "APPOINTMENT_NOT_FOUND", "Appointment not found.");
     if (appointment.status === "cancelled") throw new AppError(409, "APPOINTMENT_CANCELLED", "A cancelled appointment cannot be moved.");
     const nextProfessionalId = professionalId ?? appointment.professionalId;
+    if (!appointment.serviceId) throw new AppError(409, "SERVICE_INACTIVE", "Appointments without an active service cannot be rescheduled.");
+    await assertBookableEntities(organizationId, appointment.locationId, nextProfessionalId, appointment.serviceId);
     if (nextProfessionalId !== appointment.professionalId && (!appointment.serviceId || !(await appointmentRepository.findEligibleService(connection, organizationId, nextProfessionalId, appointment.serviceId)))) throw new AppError(400, "INVALID_SERVICE_PROFESSIONAL", "This professional cannot perform the selected service.");
     const endsAt = new Date(startsAt.getTime() + appointment.durationMinutes * 60_000);
     const startsAtSql = sqlDate(startsAt); const endsAtSql = sqlDate(endsAt);
@@ -85,6 +115,13 @@ export async function changeAppointmentStatus(organizationId: string, actorUserI
   await withTransaction(database, async (connection) => {
     const appointment = await appointmentRepository.findAppointmentForUpdate(connection, organizationId, appointmentId);
     if (!appointment) throw new AppError(404, "APPOINTMENT_NOT_FOUND", "Appointment not found.");
+    if (status === "completed") {
+      const bindings = await recordTemplateRepository.listRequiredBindingsForTarget(connection, organizationId, "appointment");
+      for (const binding of bindings) {
+        const count = await customerRecordRepository.countFinalizedRecordsForBinding(connection, organizationId, appointment.customerId, binding.templateId, appointment.id);
+        if (count < Math.max(1, binding.minResponses)) throw new AppError(409, "REQUIRED_RECORDS_MISSING", "Complete the required records before closing this appointment.");
+      }
+    }
     await appointmentRepository.updateAppointmentStatus(connection, appointmentId, status);
     if (status === "cancelled") await appointmentRepository.replaceSlotLocks(connection, appointmentId, appointment.professionalId, []);
     await appointmentRepository.insertEvent(connection, { id: randomUUID(), appointmentId, actorUserId, eventType: `APPOINTMENT_${status.toUpperCase()}`, payload: { previousStatus: appointment.status, status } });

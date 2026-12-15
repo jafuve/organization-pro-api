@@ -11,14 +11,14 @@ import type {
 } from "../types/records.js";
 import type { Queryable } from "../db/pool.js";
 
-type TemplateRow = RowDataPacket & Omit<RecordTemplate, "allowedProfessionalIds">;
+type TemplateRow = RowDataPacket & Omit<RecordTemplate, "allowedProfessionalIds" | "bindings">;
 type SectionRow = RowDataPacket & Omit<RecordTemplateSection, "fields">;
-type FieldRow = RowDataPacket & Omit<RecordTemplateField, "options"> & { optionsJson: string | RecordTemplateField["options"] };
+type FieldRow = RowDataPacket & Omit<RecordTemplateField, "options" | "sensitive" | "defaultValue" | "validation"> & { optionsJson: string | RecordTemplateField["options"]; sensitiveFlag: boolean | number; defaultValueJson: string | RecordTemplateField["defaultValue"] | null; validationJson: string | RecordTemplateField["validation"] | null };
 
 export type NewRecordTemplate = { id: string; name: string; status?: RecordTemplateStatus };
 export type NewRecordTemplateVersion = { id: string; templateId: string; versionNumber: number; status?: RecordTemplateVersionStatus; publishedAt?: string | null; publishedByUserId?: string | null };
 export type NewRecordTemplateSection = Omit<RecordTemplateSection, "fields"> & { versionId: string };
-export type NewRecordTemplateField = RecordTemplateField & { sectionId: string; versionId: string };
+export type NewRecordTemplateField = Omit<RecordTemplateField, "columnSpan" | "sensitive" | "defaultValue" | "validation"> & { sectionId: string; versionId: string; columnSpan?: RecordTemplateField["columnSpan"]; sensitive?: boolean; defaultValue?: RecordTemplateField["defaultValue"]; validation?: RecordTemplateField["validation"] };
 export type TemplateSchemaInput = { sections: Array<{ title: string; position: number; fields: Array<Omit<RecordTemplateField, "id">> }> };
 type VersionRow = RowDataPacket & RecordTemplateVersion;
 
@@ -26,10 +26,11 @@ function parseOptions(value: FieldRow["optionsJson"]): RecordTemplateField["opti
   if (Array.isArray(value)) return value;
   return JSON.parse(value) as RecordTemplateField["options"];
 }
+function parseJson<T>(value: string | T | null): T | null { return value === null ? null : typeof value === "string" ? JSON.parse(value) as T : value; }
 
 export async function listRecordTemplates(database: Queryable, organizationId: string): Promise<RecordTemplate[]> {
   const [templates] = await database.execute<TemplateRow[]>(
-    `SELECT t.id, t.name, t.status, t.current_version_id AS currentVersionId, v.version_number AS currentVersionNumber
+    `SELECT t.id, t.name, t.mode, t.status, t.current_version_id AS currentVersionId, v.version_number AS currentVersionNumber
        FROM record_templates t LEFT JOIN record_template_versions v ON v.id = t.current_version_id
       WHERE t.organization_id = ? ORDER BY t.name`, [organizationId]
   );
@@ -44,7 +45,34 @@ export async function listRecordTemplates(database: Queryable, organizationId: s
     professionals.push(permission.professionalId);
     allowedByTemplate.set(permission.templateId, professionals);
   }
-  return templates.map((template) => ({ ...template, allowedProfessionalIds: allowedByTemplate.get(template.id) ?? [] }));
+  const bindings = await listTemplateBindings(database, organizationId);
+  return templates.map((template) => ({ ...template, allowedProfessionalIds: allowedByTemplate.get(template.id) ?? [], bindings: bindings.get(template.id) ?? [] }));
+}
+
+async function listTemplateBindings(database: Queryable, organizationId: string, templateId?: string) {
+  const [rows] = await database.execute<(RowDataPacket & { templateId: string; targetType: "customer" | "appointment"; requiredForSave: boolean; minResponses: number; maxResponses: number | null; active: boolean })[]>(
+    `SELECT template_id AS templateId, target_type AS targetType, required_for_save AS requiredForSave, min_responses AS minResponses, max_responses AS maxResponses, active
+       FROM record_template_bindings WHERE organization_id = ? AND (? IS NULL OR template_id = ?)`, [organizationId, templateId ?? null, templateId ?? null]
+  );
+  const result = new Map<string, RecordTemplate["bindings"]>();
+  for (const row of rows) result.set(row.templateId, [...(result.get(row.templateId) ?? []), { ...row, requiredForSave: Boolean(row.requiredForSave), active: Boolean(row.active) }]);
+  return result;
+}
+
+export async function listRequiredBindingsForTarget(
+  database: Queryable,
+  organizationId: string,
+  targetType: "customer" | "appointment",
+): Promise<Array<{ templateId: string; minResponses: number }>> {
+  const [rows] = await database.execute<(RowDataPacket & { templateId: string; minResponses: number })[]>(
+    `SELECT b.template_id AS templateId, b.min_responses AS minResponses
+       FROM record_template_bindings b
+       JOIN record_templates t ON t.id = b.template_id AND t.organization_id = b.organization_id
+      WHERE b.organization_id = ? AND b.target_type = ? AND b.active = TRUE
+        AND b.required_for_save = TRUE AND t.status = 'active'`,
+    [organizationId, targetType],
+  );
+  return rows;
 }
 
 export async function recordTemplateNameExists(database: Queryable, organizationId: string, name: string, exceptId?: string): Promise<boolean> {
@@ -57,16 +85,16 @@ export async function recordTemplateNameExists(database: Queryable, organization
 }
 
 export async function listActiveRecordTemplatesForProfessional(database: Queryable, organizationId: string, professionalId: string): Promise<RecordTemplate[]> {
+  void professionalId;
   const [templates] = await database.execute<TemplateRow[]>(
-    `SELECT t.id, t.name, t.status, t.current_version_id AS currentVersionId, v.version_number AS currentVersionNumber
-       FROM record_templates t
-       JOIN record_template_professionals permission ON permission.template_id = t.id AND permission.organization_id = t.organization_id
-       LEFT JOIN record_template_versions v ON v.id = t.current_version_id
-      WHERE t.organization_id = ? AND permission.professional_id = ? AND t.status = 'active'
-      ORDER BY t.name`,
-    [organizationId, professionalId]
+    `SELECT t.id, t.name, t.mode, t.status, t.current_version_id AS currentVersionId, v.version_number AS currentVersionNumber
+       FROM record_templates t LEFT JOIN record_template_versions v ON v.id = t.current_version_id
+      WHERE t.organization_id = ? AND t.status = 'active' ORDER BY t.name`,
+    [organizationId]
   );
-  return templates.map((template) => ({ ...template, allowedProfessionalIds: [professionalId] }));
+  if (templates.length === 0) return [];
+  const bindings = await listTemplateBindings(database, organizationId);
+  return templates.map((template) => ({ ...template, allowedProfessionalIds: [], bindings: bindings.get(template.id) ?? [] }));
 }
 
 export async function findRecordTemplate(database: Queryable, organizationId: string, id: string): Promise<RecordTemplate | undefined> {
@@ -76,7 +104,7 @@ export async function findRecordTemplate(database: Queryable, organizationId: st
 
 async function listRecordTemplatesById(database: Queryable, organizationId: string, id: string): Promise<RecordTemplate[]> {
   const [templates] = await database.execute<TemplateRow[]>(
-    `SELECT t.id, t.name, t.status, t.current_version_id AS currentVersionId, v.version_number AS currentVersionNumber
+    `SELECT t.id, t.name, t.mode, t.status, t.current_version_id AS currentVersionId, v.version_number AS currentVersionNumber
        FROM record_templates t LEFT JOIN record_template_versions v ON v.id = t.current_version_id
       WHERE t.organization_id = ? AND t.id = ?`, [organizationId, id]
   );
@@ -85,7 +113,8 @@ async function listRecordTemplatesById(database: Queryable, organizationId: stri
     `SELECT professional_id AS professionalId FROM record_template_professionals
       WHERE organization_id = ? AND template_id = ?`, [organizationId, id]
   );
-  return templates.map((template) => ({ ...template, allowedProfessionalIds: permissions.map((permission) => permission.professionalId) }));
+  const bindings = await listTemplateBindings(database, organizationId, id);
+  return templates.map((template) => ({ ...template, allowedProfessionalIds: permissions.map((permission) => permission.professionalId), bindings: bindings.get(template.id) ?? [] }));
 }
 
 export async function findRecordTemplateSchema(database: Queryable, organizationId: string, templateId: string, versionId: string): Promise<RecordTemplateSchemaSnapshot | undefined> {
@@ -103,7 +132,8 @@ export async function findRecordTemplateSchema(database: Queryable, organization
   );
   const [fields] = await database.execute<FieldRow[]>(
     `SELECT f.id, f.section_id AS sectionId, f.\`key\`, f.label, f.field_type AS fieldType, f.required,
-            f.options_json AS optionsJson, f.position, f.help_text AS helpText, f.placeholder
+            f.options_json AS optionsJson, f.position, f.help_text AS helpText, f.placeholder,
+            f.column_span AS columnSpan, f.\`sensitive\` AS sensitiveFlag, f.default_value_json AS defaultValueJson, f.validation_json AS validationJson
        FROM record_template_fields f JOIN record_template_sections s ON s.id = f.section_id
       WHERE f.organization_id = ? AND f.version_id = ? AND s.organization_id = ? AND s.version_id = ? ORDER BY f.position`,
     [organizationId, versionId, organizationId, versionId]
@@ -113,14 +143,19 @@ export async function findRecordTemplateSchema(database: Queryable, organization
     const sectionFields = fieldsBySection.get(field.sectionId) ?? [];
     // mysql2 returns TINYINT booleans as 0/1. The editor later sends this
     // snapshot back to the API, whose validation contract requires booleans.
-    sectionFields.push({ ...field, required: Boolean(field.required), options: parseOptions(field.optionsJson) });
+    sectionFields.push({ ...field, required: Boolean(field.required), sensitive: Boolean(field.sensitiveFlag), options: parseOptions(field.optionsJson), defaultValue: parseJson<RecordTemplateField["defaultValue"]>(field.defaultValueJson), validation: parseJson<RecordTemplateField["validation"]>(field.validationJson) });
     fieldsBySection.set(field.sectionId, sectionFields);
   }
   return { ...version, sections: sections.map((section) => ({ ...section, fields: fieldsBySection.get(section.id) ?? [] })) };
 }
 
-export async function insertRecordTemplate(database: Queryable, organizationId: string, input: NewRecordTemplate): Promise<void> {
-  await database.execute("INSERT INTO record_templates (id, organization_id, name, status) VALUES (?, ?, ?, ?)", [input.id, organizationId, input.name, input.status ?? "draft"]);
+export async function insertRecordTemplate(database: Queryable, organizationId: string, input: NewRecordTemplate & { mode?: RecordTemplate["mode"] }): Promise<void> {
+  await database.execute("INSERT INTO record_templates (id, organization_id, name, mode, status) VALUES (?, ?, ?, ?, ?)", [input.id, organizationId, input.name, input.mode ?? "repeatable", input.status ?? "draft"]);
+}
+
+export async function replaceRecordTemplateBindings(database: Queryable, organizationId: string, templateId: string, bindings: RecordTemplate["bindings"]): Promise<void> {
+  await database.execute("DELETE FROM record_template_bindings WHERE organization_id = ? AND template_id = ?", [organizationId, templateId]);
+  for (const binding of bindings) await database.execute("INSERT INTO record_template_bindings (id, organization_id, template_id, target_type, required_for_save, min_responses, max_responses, active) VALUES (UUID(), ?, ?, ?, ?, ?, ?, ?)", [organizationId, templateId, binding.targetType, binding.requiredForSave, binding.minResponses, binding.maxResponses, binding.active]);
 }
 
 export async function insertRecordTemplateVersion(database: Queryable, organizationId: string, input: NewRecordTemplateVersion): Promise<void> {
@@ -137,9 +172,9 @@ export async function insertRecordTemplateSection(database: Queryable, organizat
 
 export async function insertRecordTemplateField(database: Queryable, organizationId: string, input: NewRecordTemplateField): Promise<void> {
   await database.execute(
-    `INSERT INTO record_template_fields (id, organization_id, section_id, version_id, \`key\`, label, field_type, required, options_json, position, help_text, placeholder)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    [input.id, organizationId, input.sectionId, input.versionId, input.key, input.label, input.fieldType, input.required, JSON.stringify(input.options), input.position, input.helpText, input.placeholder]
+    `INSERT INTO record_template_fields (id, organization_id, section_id, version_id, \`key\`, label, field_type, required, options_json, position, help_text, placeholder, column_span, \`sensitive\`, default_value_json, validation_json)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [input.id, organizationId, input.sectionId, input.versionId, input.key, input.label, input.fieldType, input.required, JSON.stringify(input.options), input.position, input.helpText, input.placeholder, input.columnSpan ?? 12, input.sensitive ?? false, input.defaultValue == null ? null : JSON.stringify(input.defaultValue), input.validation == null ? null : JSON.stringify(input.validation)]
   );
 }
 
@@ -175,13 +210,13 @@ export async function findDraftRecordTemplateVersion(database: Queryable, organi
 
 export async function lockRecordTemplate(database: Queryable, organizationId: string, templateId: string): Promise<RecordTemplate | undefined> {
   const [rows] = await database.execute<TemplateRow[]>(
-    `SELECT t.id, t.name, t.status, t.current_version_id AS currentVersionId, v.version_number AS currentVersionNumber
+    `SELECT t.id, t.name, t.mode, t.status, t.current_version_id AS currentVersionId, v.version_number AS currentVersionNumber
        FROM record_templates t LEFT JOIN record_template_versions v ON v.id = t.current_version_id
       WHERE t.organization_id = ? AND t.id = ? FOR UPDATE`,
     [organizationId, templateId]
   );
   const template = rows[0];
-  return template ? { ...template, allowedProfessionalIds: [] } : undefined;
+  return template ? { ...template, allowedProfessionalIds: [], bindings: [] } : undefined;
 }
 
 export async function nextRecordTemplateVersionNumber(database: Queryable, organizationId: string, templateId: string): Promise<number> {

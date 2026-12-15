@@ -9,10 +9,19 @@ import * as recordTemplateService from "../services/recordTemplateService.js";
 const idSchema = z.string().uuid();
 const fieldTypeSchema = z.enum(["short_text", "long_text", "integer", "decimal", "boolean", "date", "single_select", "multi_select"]);
 const optionSchema = z.object({ id: z.string().trim().min(1).max(100), label: z.string().trim().min(1).max(255), position: z.number().int().min(0) });
+const answerSchema = z.union([z.string(), z.number().finite(), z.boolean(), z.array(z.string()), z.null()]);
+const validationSchema = z.object({
+  minLength: z.number().int().min(0).optional(), maxLength: z.number().int().min(0).optional(), textFormat: z.enum(["person_name", "alphanumeric"]).optional(), customPattern: z.string().min(1).max(500).optional(),
+  min: z.number().finite().optional(), max: z.number().finite().optional(), decimalPlaces: z.number().int().min(0).max(12).optional(), minDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(), maxDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(), minSelections: z.number().int().min(0).optional(), maxSelections: z.number().int().min(0).optional()
+}).strict().superRefine((value, context) => {
+  for (const [min, max] of [[value.minLength, value.maxLength], [value.min, value.max], [value.minSelections, value.maxSelections], [value.minDate, value.maxDate]]) if (min !== undefined && max !== undefined && min > max) context.addIssue({ code: z.ZodIssueCode.custom, message: "Minimum cannot exceed maximum." });
+  if (value.customPattern) try { new RegExp(value.customPattern, "u"); } catch { context.addIssue({ code: z.ZodIssueCode.custom, message: "Invalid regular expression.", path: ["customPattern"] }); }
+});
 const fieldSchema = z.object({
   key: z.string().trim().regex(/^[a-z][a-z0-9_]{0,99}$/), label: z.string().trim().min(1).max(255), fieldType: fieldTypeSchema,
   required: z.boolean(), options: z.array(optionSchema).max(100), position: z.number().int().min(0),
-  helpText: z.string().trim().max(5000).nullable(), placeholder: z.string().trim().max(255).nullable()
+  helpText: z.string().trim().max(5000).nullable(), placeholder: z.string().trim().max(255).nullable(),
+  columnSpan: z.union([z.literal(3), z.literal(4), z.literal(6), z.literal(8), z.literal(9), z.literal(12)]).default(12), sensitive: z.boolean().default(false), defaultValue: answerSchema.nullable().default(null), validation: validationSchema.nullable().default(null)
 }).superRefine((field, context) => {
   const isSelect = field.fieldType === "single_select" || field.fieldType === "multi_select";
   if (isSelect && field.options.length === 0) context.addIssue({ code: z.ZodIssueCode.custom, message: "Select fields require options.", path: ["options"] });
@@ -31,9 +40,11 @@ const draftSchema = z.object({
     if (new Set(section.fields.map((field) => field.position)).size !== section.fields.length) context.addIssue({ code: z.ZodIssueCode.custom, message: "Field positions must be unique within a section.", path: ["sections", sectionIndex, "fields"] });
   }
 });
-const createSchema = z.object({ name: z.string().trim().min(1).max(160) });
+const bindingSchema = z.object({ targetType: z.enum(["customer", "appointment"]), requiredForSave: z.boolean().default(false), minResponses: z.number().int().min(0).default(0), maxResponses: z.number().int().min(0).nullable().default(null), active: z.boolean().default(true) }).refine((binding) => binding.maxResponses === null || binding.maxResponses >= binding.minResponses);
+const createSchema = z.object({ name: z.string().trim().min(1).max(160), mode: z.enum(["single", "repeatable"]).default("repeatable"), bindings: z.array(bindingSchema).max(2).default([]) }).superRefine((input, context) => { if (new Set(input.bindings.map((binding) => binding.targetType)).size !== input.bindings.length) context.addIssue({ code: z.ZodIssueCode.custom, message: "Targets must be unique." }); if (input.mode === "single" && input.bindings.some((binding) => binding.targetType === "appointment")) context.addIssue({ code: z.ZodIssueCode.custom, message: "Single templates cannot target appointments." }); });
 const updateSchema = z.object({ name: z.string().trim().min(1).max(160).optional(), status: z.literal("active").optional() }).refine((input) => Object.keys(input).length > 0);
 const professionalIdsSchema = z.object({ professionalIds: z.array(z.string().uuid()).max(500) });
+const bindingsSchema = z.object({ bindings: z.array(bindingSchema).min(1).max(2) });
 
 function validationError(error: unknown, message: string): unknown {
   return error instanceof z.ZodError ? new AppError(400, "VALIDATION_ERROR", message) : error;
@@ -49,9 +60,14 @@ recordTemplatesRouter.get("/record-templates", async (request, response, next) =
 recordTemplatesRouter.post("/record-templates", async (request, response, next) => {
   try {
     const input = createSchema.parse(request.body);
-    const id = await recordTemplateService.createRecordTemplate(getDatabasePool(), request.authentication!.organizationId, request.authentication!.userId, input.name);
+    const id = await recordTemplateService.createRecordTemplate(getDatabasePool(), request.authentication!.organizationId, request.authentication!.userId, input.name, input.mode, input.bindings);
     response.status(201).json({ id });
   } catch (error) { next(validationError(error, "Invalid record template data.")); }
+});
+
+recordTemplatesRouter.put("/record-templates/:id/bindings", async (request, response, next) => {
+  try { const input = bindingsSchema.parse(request.body); await recordTemplateService.setRecordTemplateBindings(getDatabasePool(), request.authentication!.organizationId, idSchema.parse(request.params.id), request.authentication!.userId, input.bindings); response.sendStatus(204); }
+  catch (error) { next(validationError(error, "Invalid record template bindings.")); }
 });
 
 recordTemplatesRouter.get("/record-templates/:id", async (request, response, next) => {

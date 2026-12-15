@@ -27,7 +27,11 @@ export async function createProfessional(organizationId: string, input: CreatePr
 
 export async function setProfessionalServices(organizationId: string, professionalId: string, serviceIds: string[]): Promise<void> {
   const database = getDatabasePool();
-  if (!(await professionalRepository.belongsToOrganization(database, professionalId, organizationId))) throw new AppError(404, "PROFESSIONAL_NOT_FOUND", "Professional not found.");
+  const professional = await professionalRepository.findProfessional(database, organizationId, professionalId);
+  if (!professional) throw new AppError(404, "PROFESSIONAL_NOT_FOUND", "Professional not found.");
+  if (!professional.active) throw new AppError(409, "PROFESSIONAL_INACTIVE", "Archived professionals cannot be assigned services.");
   if (await serviceRepository.countServicesOwned(database, organizationId, serviceIds) !== serviceIds.length) throw new AppError(400, "INVALID_SERVICE", "One or more services do not belong to this organization.");
+  const services = await Promise.all(serviceIds.map((id) => serviceRepository.findService(database, organizationId, id)));
+  if (services.some((service) => !service?.active)) throw new AppError(409, "SERVICE_INACTIVE", "Archived services cannot be assigned to professionals.");
   await professionalRepository.replaceServices(database, professionalId, serviceIds);
 }

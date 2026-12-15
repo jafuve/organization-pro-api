@@ -7,6 +7,23 @@ import { closeDatabasePool, initializeDatabasePool } from "./pool.js";
 
 const migrationDirectory = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../migrations");
 
+type MysqlSchemaError = {
+  code?: string;
+  errno?: number;
+  sqlMessage?: string;
+};
+
+/**
+ * DDL statements are implicitly committed by MySQL, so a failed migration can
+ * leave an object created even when its row was not written to
+ * `schema_migrations`. Treat only duplicate-schema errors as reconciled work;
+ * every other error must still stop the migration.
+ */
+function isExistingSchemaObjectError(error: unknown): error is MysqlSchemaError {
+  const code = (error as MysqlSchemaError)?.code;
+  return ["ER_TABLE_EXISTS_ERROR", "ER_DUP_FIELDNAME", "ER_DUP_KEYNAME", "ER_FK_DUP_NAME"].includes(code ?? "");
+}
+
 async function run(): Promise<void> {
   const environment = loadEnvironment();
   const database = initializeDatabasePool(environment);
@@ -24,9 +41,14 @@ async function run(): Promise<void> {
     try {
       await connection.beginTransaction();
       for (const statement of sql.split("-- migration-break").map((item) => item.trim()).filter(Boolean)) {
-        await connection.query(statement);
+        try {
+          await connection.query(statement);
+        } catch (error) {
+          if (!isExistingSchemaObjectError(error)) throw error;
+          console.info(`Reconciled existing schema object while applying ${file}: ${(error as MysqlSchemaError).code}`);
+        }
       }
-      await connection.execute("INSERT INTO schema_migrations (id) VALUES (?)", [file]);
+      await connection.execute("INSERT IGNORE INTO schema_migrations (id) VALUES (?)", [file]);
       await connection.commit();
       console.info(`Applied ${file}`);
     } catch (error) {

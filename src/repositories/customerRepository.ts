@@ -2,8 +2,8 @@ import { randomUUID } from "node:crypto";
 import type { ResultSetHeader, RowDataPacket } from "mysql2";
 import type { Queryable } from "../db/pool.js";
 
-export type Customer = { id: string; customerNumber: string; firstName: string; lastName: string; birthDate: string | null; identityDocument: string | null; gender: string | null; email: string | null; phone: string | null; address: string | null; locality: string | null; city: string | null; notes: string | null; status: "active" | "inactive" };
-const customerColumns = "id, customer_number AS customerNumber, first_name AS firstName, last_name AS lastName, birth_date AS birthDate, identity_document AS identityDocument, gender, email, phone, address, locality, city, notes, status";
+export type Customer = { id: string; customerNumber: string; firstName: string; lastName: string; birthDate: string | null; gender: string | null; email: string | null; phone: string | null; address: string | null; notes: string | null; status: "active" | "inactive" };
+const customerColumns = "id, customer_number AS customerNumber, first_name AS firstName, last_name AS lastName, birth_date AS birthDate, gender, email, phone, address, notes, status";
 
 export async function listCustomers(database: Queryable, organizationId: string, search?: string): Promise<Customer[]> {
   const term = search?.trim();
@@ -42,12 +42,12 @@ export async function findCustomer(database: Queryable, organizationId: string, 
 
 export async function createCustomer(database: Queryable, organizationId: string, input: Omit<Customer, "id" | "customerNumber" | "status"> & { status?: Customer["status"] }): Promise<Customer> {
   const customer: Customer = { id: randomUUID(), customerNumber: `C-${randomUUID().replace(/-/g, "").slice(0, 8).toUpperCase()}`, status: "active", ...input };
-  await database.execute("INSERT INTO customers (id, customer_number, organization_id, first_name, last_name, birth_date, identity_document, gender, email, phone, address, locality, city, notes, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", [customer.id, customer.customerNumber, organizationId, customer.firstName, customer.lastName, customer.birthDate, customer.identityDocument, customer.gender, customer.email, customer.phone, customer.address, customer.locality, customer.city, customer.notes, customer.status]);
+  await database.execute("INSERT INTO customers (id, customer_number, organization_id, first_name, last_name, birth_date, gender, email, phone, address, notes, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", [customer.id, customer.customerNumber, organizationId, customer.firstName, customer.lastName, customer.birthDate, customer.gender, customer.email, customer.phone, customer.address, customer.notes, customer.status]);
   return customer;
 }
 
 export async function updateCustomer(database: Queryable, organizationId: string, id: string, input: Omit<Customer, "id" | "customerNumber" | "status">): Promise<boolean> {
-  const [result] = await database.execute<ResultSetHeader>("UPDATE customers SET first_name = ?, last_name = ?, birth_date = ?, identity_document = ?, gender = ?, email = ?, phone = ?, address = ?, locality = ?, city = ?, notes = ? WHERE organization_id = ? AND id = ?", [input.firstName, input.lastName, input.birthDate, input.identityDocument, input.gender, input.email, input.phone, input.address, input.locality, input.city, input.notes, organizationId, id]);
+  const [result] = await database.execute<ResultSetHeader>("UPDATE customers SET first_name = ?, last_name = ?, birth_date = ?, gender = ?, email = ?, phone = ?, address = ?, notes = ? WHERE organization_id = ? AND id = ?", [input.firstName, input.lastName, input.birthDate, input.gender, input.email, input.phone, input.address, input.notes, organizationId, id]);
   return result.affectedRows > 0;
 }
 

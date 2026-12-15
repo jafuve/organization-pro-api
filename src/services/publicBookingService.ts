@@ -4,8 +4,10 @@ import { getDatabasePool } from "../db/pool.js";
 import { AppError } from "../middleware/errors.js";
 import * as notificationRepository from "../repositories/notificationRepository.js";
 import * as locationRepository from "../repositories/locationRepository.js";
+import * as professionalRepository from "../repositories/professionalRepository.js";
 import * as publicRepository from "../repositories/publicBookingRepository.js";
 import * as scheduleRepository from "../repositories/scheduleRepository.js";
+import * as serviceRepository from "../repositories/serviceRepository.js";
 import { createAppointment } from "./appointmentService.js";
 
 const sqlDate = (date: Date) => date.toISOString().slice(0, 19).replace("T", " ");
@@ -29,10 +31,15 @@ export async function publicAvailability(slug: string, input: { date: string; lo
 export async function availabilityForOrganization(organization: { id: string; timezone: string }, input: { date: string; locationId: string; serviceId: string; professionalId?: string }) {
   const database = getDatabasePool();
   const location = await locationRepository.findLocation(database, organization.id, input.locationId);
-  if (!location || !location.active) throw new AppError(400, "INVALID_LOCATION", "Location is not available.");
+  if (!location) throw new AppError(400, "INVALID_LOCATION", "Location is not available.");
+  if (!location.active) throw new AppError(409, "LOCATION_INACTIVE", "Archived locations are not available for booking.");
+  const requestedProfessional = input.professionalId ? await professionalRepository.findProfessional(database, organization.id, input.professionalId) : undefined;
+  if (input.professionalId && !requestedProfessional) throw new AppError(400, "INVALID_PROFESSIONAL", "Professional is not available.");
+  if (requestedProfessional && !requestedProfessional.active) throw new AppError(409, "PROFESSIONAL_INACTIVE", "Archived professionals are not available for booking.");
   const professionals = (await publicRepository.listProfessionalsForService(database, organization.id, input.serviceId)).filter((item) => !input.professionalId || item.id === input.professionalId);
-  const service = (await publicRepository.listPublicServices(database, organization.id)).find((item) => item.id === input.serviceId);
+  const service = await serviceRepository.findService(database, organization.id, input.serviceId);
   if (!service) throw new AppError(400, "INVALID_SERVICE", "Service is not available.");
+  if (!service.active) throw new AppError(409, "SERVICE_INACTIVE", "Archived services are not available for booking.");
   const locationSchedules = await locationRepository.listSchedules(database, organization.id, input.locationId);
   const slots = new Map<string, string[]>();
   const weekday = new Date(`${input.date}T12:00:00Z`).getUTCDay();
@@ -65,7 +72,7 @@ export async function availabilityForOrganization(organization: { id: string; ti
 export async function createPublicBooking(slug: string, input: { locationId: string; professionalId: string; serviceId: string; startsAt: Date; customer: { firstName: string; lastName: string; email: string; phone?: string | null } }) {
   const database = getDatabasePool(); const organization = await publicRepository.findPublicOrganization(database, slug);
   if (!organization) throw new AppError(404, "BOOKING_NOT_AVAILABLE", "Online booking is not available for this business.");
-  const id = await createAppointment(organization.id, null, { ...input, customer: { firstName: input.customer.firstName, lastName: input.customer.lastName, birthDate: null, identityDocument: null, gender: null, email: input.customer.email, phone: input.customer.phone ?? null, address: null, locality: null, city: null, notes: null }, bookingSource: "public", initialStatus: "pending_confirmation" });
+  const id = await createAppointment(organization.id, null, { ...input, customer: { firstName: input.customer.firstName, lastName: input.customer.lastName, birthDate: null, gender: null, email: input.customer.email, phone: input.customer.phone ?? null, address: null, notes: null }, bookingSource: "public", initialStatus: "pending_confirmation" });
   await notificationRepository.recordSimulatedNotification(database, { id: randomUUID(), organizationId: organization.id, appointmentId: id, recipient: input.customer.email, templateCode: "BOOKING_REQUEST_RECEIVED", payload: { appointmentId: id } });
   return id;
 }

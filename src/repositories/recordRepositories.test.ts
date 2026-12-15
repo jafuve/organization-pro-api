@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import type { Queryable } from "../db/pool.js";
-import { findCustomerRecord, insertCustomerRecord } from "./customerRecordRepository.js";
+import { countRecordsForBinding, findCustomerRecord, insertCustomerRecord } from "./customerRecordRepository.js";
 import { insertRecordTemplateField, listActiveRecordTemplatesForProfessional, replaceRecordTemplateProfessionals } from "./recordTemplateRepository.js";
 
 type ExecuteCall = { statement: string; values: readonly unknown[] };
@@ -46,13 +46,13 @@ describe("record repositories", () => {
     ]);
   });
 
-  it("excludes archived templates from a professional's selectable templates", async () => {
+  it("excludes archived templates without restricting them by professional", async () => {
     const { database, calls } = queryRecorder([[]]);
 
     await listActiveRecordTemplatesForProfessional(database, "organization-a", "professional-a");
 
     expect(calls[0]?.statement).toContain("t.status = 'active'");
-    expect(calls[0]?.values).toEqual(["organization-a", "professional-a"]);
+    expect(calls[0]?.values).toEqual(["organization-a"]);
   });
 
   it("binds a field to its section version and organization", async () => {
@@ -90,6 +90,15 @@ describe("record repositories", () => {
     });
 
     expect(calls[0]?.values[9]).toBe("2026-10-23 03:00:00");
+  });
+
+  it("counts responses within the requested customer or appointment binding", async () => {
+    const { database, calls } = queryRecorder([[{ count: 2 }]]);
+
+    await expect(countRecordsForBinding(database, "organization-a", "customer-a", "template-a", "appointment-a")).resolves.toBe(2);
+
+    expect(calls[0]?.statement).toContain("appointment_id");
+    expect(calls[0]?.values).toEqual(["organization-a", "customer-a", "template-a", "appointment-a", "appointment-a"]);
   });
 });
 
