@@ -7,6 +7,9 @@ CREATE TABLE access_profiles (
   UNIQUE KEY uq_access_profiles_name (organization_id, name)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 -- migration-break
+ALTER TABLE access_profiles
+  ADD UNIQUE KEY uq_access_profiles_organization_id (organization_id, id);
+-- migration-break
 ALTER TABLE professionals
   ADD UNIQUE KEY uq_professionals_organization_id (organization_id, id);
 -- migration-break
