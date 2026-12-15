@@ -5,6 +5,7 @@ import { requireRole } from "../middleware/authentication.js";
 import { AppError } from "../middleware/errors.js";
 import * as recordTemplateRepository from "../repositories/recordTemplateRepository.js";
 import * as recordTemplateService from "../services/recordTemplateService.js";
+import * as accessProfiles from "../repositories/accessProfileRepository.js";
 
 const idSchema = z.string().uuid();
 const fieldTypeSchema = z.enum(["short_text", "long_text", "integer", "decimal", "boolean", "date", "single_select", "multi_select"]);
@@ -45,6 +46,7 @@ const createSchema = z.object({ name: z.string().trim().min(1).max(160), mode: z
 const updateSchema = z.object({ name: z.string().trim().min(1).max(160).optional(), status: z.literal("active").optional() }).refine((input) => Object.keys(input).length > 0);
 const professionalIdsSchema = z.object({ professionalIds: z.array(z.string().uuid()).max(500) });
 const bindingsSchema = z.object({ bindings: z.array(bindingSchema).min(1).max(2) });
+const accessSchema = z.object({ rules: z.array(z.object({ profileId: z.string().uuid(), canView: z.boolean(), canCreate: z.boolean(), canEdit: z.boolean() })).max(50) });
 
 function validationError(error: unknown, message: string): unknown {
   return error instanceof z.ZodError ? new AppError(400, "VALIDATION_ERROR", message) : error;
@@ -123,3 +125,5 @@ recordTemplatesRouter.put("/record-templates/:id/professionals", async (request,
     response.sendStatus(204);
   } catch (error) { next(validationError(error, "Invalid template professionals.")); }
 });
+recordTemplatesRouter.get("/record-templates/:id/access-profiles", async (request, response, next) => { try { response.json({ rules: await accessProfiles.listTemplateAccess(getDatabasePool(), request.authentication!.organizationId, idSchema.parse(request.params.id)) }); } catch (error) { next(validationError(error, "Invalid template access.")); } });
+recordTemplatesRouter.put("/record-templates/:id/access-profiles", async (request, response, next) => { try { await accessProfiles.replaceTemplateAccess(getDatabasePool(), request.authentication!.organizationId, idSchema.parse(request.params.id), accessSchema.parse(request.body).rules); response.sendStatus(204); } catch (error) { next(validationError(error, "Invalid template access.")); } });

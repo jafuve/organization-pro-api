@@ -16,6 +16,7 @@ import { availabilitySlotsRouter } from "./handlers/availabilitySlots.js";
 import { usersRouter } from "./handlers/users.js";
 import { recordTemplatesRouter } from "./handlers/recordTemplates.js";
 import { customerRecordsRouter } from "./handlers/customerRecords.js";
+import { accessProfilesRouter } from "./handlers/accessProfiles.js";
 import { requireAuthentication } from "./middleware/authentication.js";
 import { errorHandler, notFoundHandler } from "./middleware/errors.js";
 
@@ -38,7 +39,7 @@ export function buildApp(environment: Environment) {
   app.use("/api/v1/auth", createAuthRouter(environment));
   // customerRecordsRouter has the specific `/record-templates/available` route.
   // It must be registered before the generic `/record-templates/:id` route.
-  app.use("/api/v1", requireAuthentication(environment), organizationRouter, locationsRouter, professionalsRouter, servicesRouter, availabilityRouter, availabilitySlotsRouter, customersRouter, appointmentsRouter, usersRouter, customerRecordsRouter, recordTemplatesRouter);
+  app.use("/api/v1", requireAuthentication(environment), organizationRouter, locationsRouter, professionalsRouter, servicesRouter, availabilityRouter, availabilitySlotsRouter, customersRouter, appointmentsRouter, usersRouter, accessProfilesRouter, customerRecordsRouter, recordTemplatesRouter);
   app.use(notFoundHandler);
   app.use(errorHandler);
   return app;

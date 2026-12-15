@@ -1,0 +1,11 @@
+import { randomUUID } from "node:crypto";
+import { Router } from "express";
+import { z } from "zod";
+import { getDatabasePool } from "../db/pool.js";
+import { requireRole } from "../middleware/authentication.js";
+import * as repository from "../repositories/accessProfileRepository.js";
+export const accessProfilesRouter = Router();
+accessProfilesRouter.get("/access-profiles", async (request, response, next) => { try { response.json({ profiles: await repository.listAccessProfiles(getDatabasePool(), request.authentication!.organizationId) }); } catch (error) { next(error); } });
+accessProfilesRouter.post("/access-profiles", requireRole("owner", "manager"), async (request, response, next) => { try { const name = z.object({ name: z.string().trim().min(1).max(100) }).parse(request.body).name; const id = randomUUID(); await repository.insertAccessProfile(getDatabasePool(), request.authentication!.organizationId, id, name); response.status(201).json({ id, name }); } catch (error) { next(error); } });
+accessProfilesRouter.get("/access-profiles/:id/professionals", async (request, response, next) => { try { response.json({ professionalIds: await repository.listProfessionalIdsForAccessProfile(getDatabasePool(), request.authentication!.organizationId, z.string().uuid().parse(request.params.id)) }); } catch (error) { next(error); } });
+accessProfilesRouter.put("/access-profiles/:id/professionals", requireRole("owner", "manager"), async (request, response, next) => { try { await repository.replaceAccessProfileProfessionals(getDatabasePool(), request.authentication!.organizationId, z.string().uuid().parse(request.params.id), z.object({ professionalIds: z.array(z.string().uuid()).max(500) }).parse(request.body).professionalIds); response.sendStatus(204); } catch (error) { next(error); } });

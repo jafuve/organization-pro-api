@@ -5,11 +5,13 @@ import { requireRole } from "../middleware/authentication.js";
 import { AppError } from "../middleware/errors.js";
 import * as professionalRepository from "../repositories/professionalRepository.js";
 import { createProfessional, setProfessionalServices } from "../services/professionalService.js";
+import * as accessProfiles from "../repositories/accessProfileRepository.js";
 
 const createSchema = z.object({ displayName: z.string().trim().min(1).max(160), color: z.string().regex(/^#[0-9a-fA-F]{6}$/).default("#6366F1"), serviceIds: z.array(z.string().uuid()).default([]), login: z.object({ email: z.string().trim().email().max(254), password: z.string().min(12).max(256) }).optional() });
 const updateSchema = z.object({ displayName: z.string().trim().min(1).max(160).optional(), color: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(), active: z.boolean().optional() }).refine((input) => Object.keys(input).length > 0);
 const serviceIdsSchema = z.object({ serviceIds: z.array(z.string().uuid()) });
 const idSchema = z.string().uuid();
+const profileIdsSchema = z.object({ profileIds: z.array(z.string().uuid()).max(50) });
 
 export const professionalsRouter = Router();
 professionalsRouter.get("/professionals", async (request, response, next) => {
@@ -20,7 +22,7 @@ professionalsRouter.get("/professionals/:id", async (request, response, next) =>
     const id = idSchema.parse(request.params.id);
     const professional = await professionalRepository.findProfessional(getDatabasePool(), request.authentication!.organizationId, id);
     if (!professional) throw new AppError(404, "PROFESSIONAL_NOT_FOUND", "Professional not found.");
-    response.json({ professional, serviceIds: await professionalRepository.listServiceIds(getDatabasePool(), request.authentication!.organizationId, id) });
+    response.json({ professional, serviceIds: await professionalRepository.listServiceIds(getDatabasePool(), request.authentication!.organizationId, id), profileIds: await accessProfiles.listProfessionalAccessProfileIds(getDatabasePool(), request.authentication!.organizationId, id) });
   } catch (error) { next(error instanceof z.ZodError ? new AppError(400, "VALIDATION_ERROR", "Invalid professional id.") : error); }
 });
 professionalsRouter.post("/professionals", requireRole("owner", "manager"), async (request, response, next) => {
@@ -43,3 +45,4 @@ professionalsRouter.put("/professionals/:id/services", requireRole("owner", "man
     response.sendStatus(204);
   } catch (error) { next(error instanceof z.ZodError ? new AppError(400, "VALIDATION_ERROR", "Invalid professional service data.") : error); }
 });
+professionalsRouter.put("/professionals/:id/access-profiles", requireRole("owner", "manager"), async (request, response, next) => { try { await accessProfiles.replaceProfessionalAccessProfiles(getDatabasePool(), request.authentication!.organizationId, idSchema.parse(request.params.id), profileIdsSchema.parse(request.body).profileIds); response.sendStatus(204); } catch (error) { next(error instanceof z.ZodError ? new AppError(400, "VALIDATION_ERROR", "Invalid access profiles.") : error); } });

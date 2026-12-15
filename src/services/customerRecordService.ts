@@ -7,6 +7,7 @@ import * as customerRecordRepository from "../repositories/customerRecordReposit
 import * as customerRepository from "../repositories/customerRepository.js";
 import * as appointmentRepository from "../repositories/appointmentRepository.js";
 import * as recordTemplateRepository from "../repositories/recordTemplateRepository.js";
+import * as accessProfiles from "../repositories/accessProfileRepository.js";
 import type {
   RecordAnswer,
   RecordTemplateSchemaSnapshot,
@@ -87,10 +88,15 @@ export async function assertRecordAccess(
   actor: Actor,
   templateId: string,
 ) {
-  void database;
-  void organizationId;
-  void actor;
-  void templateId;
+  await assertTemplatePermission(database, organizationId, actor, templateId, "canView");
+}
+export async function assertTemplatePermission(database: Parameters<typeof customerRecordRepository.findCustomerRecord>[0], organizationId: string, actor: Actor, templateId: string, capability: "canView" | "canCreate" | "canEdit") {
+  if (actor.role !== "professional") return;
+  if (!actor.professionalId) fail(403, "RECORD_PERMISSION_DENIED", "Professional profile is required.");
+  const rules = await accessProfiles.listTemplateAccess(database, organizationId, templateId);
+  if (!rules.length) return;
+  const profileIds = await accessProfiles.listProfessionalAccessProfileIds(database, organizationId, actor.professionalId);
+  if (!rules.some((rule) => profileIds.includes(rule.profileId) && rule[capability])) fail(403, "RECORD_PERMISSION_DENIED", "This template is not available for your team profile.");
 }
 export async function createCustomerRecord(
   database: Pool,
@@ -200,12 +206,7 @@ export async function createCustomerRecord(
         "TEMPLATE_TARGET_NOT_ALLOWED",
         "Single templates cannot be attached to appointments.",
       );
-    await assertProfessionalTemplateAccess(
-      connection,
-      organizationId,
-      professionalId,
-      input.templateId,
-    );
+    await assertTemplatePermission(connection, organizationId, actor, input.templateId, "canCreate");
     const snapshot = await recordTemplateRepository.findRecordTemplateSchema(
       connection,
       organizationId,
@@ -269,20 +270,12 @@ export async function saveCustomerRecord(
     if (!record) fail(404, "RECORD_NOT_FOUND", "Record not found.");
     if (record.status !== "draft")
       fail(409, "RECORD_FINALIZED", "Finalized records cannot be edited.");
-    if (
-      actor.role === "professional" &&
-      record.createdByUserId !== actor.userId
-    )
-      fail(
-        403,
-        "RECORD_PERMISSION_DENIED",
-        "Only the author can edit this draft.",
-      );
-    await assertRecordAccess(
+    await assertTemplatePermission(
       connection,
       organizationId,
       actor,
       record.templateId,
+      "canEdit",
     );
     const nextAnswers = preserveUnchangedSensitiveAnswers(record.schemaSnapshot, record.answers, answers);
     validate(record.schemaSnapshot, nextAnswers, false);
@@ -321,20 +314,12 @@ export async function finalizeCustomerRecord(
     if (!record) fail(404, "RECORD_NOT_FOUND", "Record not found.");
     if (record.status !== "draft")
       fail(409, "RECORD_FINALIZED", "Record is already finalized.");
-    if (
-      actor.role === "professional" &&
-      record.createdByUserId !== actor.userId
-    )
-      fail(
-        403,
-        "RECORD_PERMISSION_DENIED",
-        "Only the author can finalize this draft.",
-      );
-    await assertRecordAccess(
+    await assertTemplatePermission(
       connection,
       organizationId,
       actor,
       record.templateId,
+      "canEdit",
     );
     validate(record.schemaSnapshot, decryptedAnswers(record.schemaSnapshot, record.answers), true);
     await customerRecordRepository.finalizeCustomerRecord(
