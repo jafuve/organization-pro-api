@@ -10,6 +10,7 @@ const credentialsSchema = z.object({
   email: z.string().trim().email().max(254),
   password: z.string().min(1).max(256)
 });
+const securePasswordSchema = z.string().min(12).max(256).regex(/[a-z]/, "Password must include a lowercase letter.").regex(/[A-Z]/, "Password must include an uppercase letter.").regex(/\d/, "Password must include a number.").regex(/[^A-Za-z0-9]/, "Password must include a symbol.");
 
 const cookieOptions = (environment: Environment, expires: Date) => ({
   httpOnly: true,
@@ -41,7 +42,7 @@ export function createAuthRouter(environment: Environment): Router {
   });
   router.post("/change-password", requireAuthentication(environment), async (request, response, next) => {
     try {
-      const password = z.object({ password: z.string().min(12).max(256) }).parse(request.body).password;
+      const password = z.object({ password: securePasswordSchema }).parse(request.body).password;
       await changePassword(request.authentication!.userId, password);
       response.sendStatus(204);
     } catch (error) { next(error instanceof z.ZodError ? new AppError(400, "VALIDATION_ERROR", "Invalid password.") : error); }
