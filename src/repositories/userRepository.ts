@@ -25,8 +25,8 @@ export async function listOrganizationUsers(database: Queryable, organizationId:
 }
 export async function insertOrganizationUser(database: Queryable, input: { id: string; organizationId: string; fullName: string; email: string; passwordHash: string; role: "manager" | "staff" }) { await database.execute("INSERT INTO users (id, organization_id, full_name, email, password_hash, role, status) VALUES (?, ?, ?, ?, ?, ?, 'active')", [input.id, input.organizationId, input.fullName, input.email.toLowerCase(), input.passwordHash, input.role]); }
 
-export async function updateOrganizationUser(database: Queryable, organizationId: string, id: string, input: { fullName: string; email: string }): Promise<boolean> {
-  const [result] = await database.execute<ResultSetHeader>("UPDATE users SET full_name = ?, email = ? WHERE organization_id = ? AND id = ?", [input.fullName, input.email.toLowerCase(), organizationId, id]);
+export async function updateOrganizationUser(database: Queryable, organizationId: string, id: string, input: { fullName: string; email: string; passwordHash?: string }): Promise<boolean> {
+  const [result] = await database.execute<ResultSetHeader>("UPDATE users SET full_name = ?, email = ?, password_hash = COALESCE(?, password_hash) WHERE organization_id = ? AND id = ?", [input.fullName, input.email.toLowerCase(), input.passwordHash ?? null, organizationId, id]);
   return result.affectedRows > 0;
 }
 

@@ -7,7 +7,7 @@ import * as professionalRepository from "../repositories/professionalRepository.
 import { createProfessional, setProfessionalServices } from "../services/professionalService.js";
 import * as accessProfiles from "../repositories/accessProfileRepository.js";
 
-const createSchema = z.object({ displayName: z.string().trim().min(1).max(160), color: z.string().regex(/^#[0-9a-fA-F]{6}$/).default("#6366F1"), serviceIds: z.array(z.string().uuid()).default([]), login: z.object({ email: z.string().trim().email().max(254), password: z.string().min(12).max(256) }).optional() });
+const createSchema = z.object({ displayName: z.string().trim().min(1).max(160), color: z.string().regex(/^#[0-9a-fA-F]{6}$/).default("#6366F1"), serviceIds: z.array(z.string().uuid()).default([]) });
 const updateSchema = z.object({ displayName: z.string().trim().min(1).max(160).optional(), color: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(), active: z.boolean().optional() }).refine((input) => Object.keys(input).length > 0);
 const serviceIdsSchema = z.object({ serviceIds: z.array(z.string().uuid()) });
 const idSchema = z.string().uuid();
@@ -28,7 +28,6 @@ professionalsRouter.get("/professionals/:id", async (request, response, next) =>
 professionalsRouter.post("/professionals", requireRole("owner", "manager"), async (request, response, next) => {
   try {
     const input = createSchema.parse(request.body);
-    if (input.login && request.authentication!.role !== "owner") throw new AppError(403, "FORBIDDEN", "Only an owner can create a professional login.");
     response.status(201).json({ id: await createProfessional(request.authentication!.organizationId, input) });
   } catch (error) { next(error instanceof z.ZodError ? new AppError(400, "VALIDATION_ERROR", "Invalid professional data.") : error); }
 });
