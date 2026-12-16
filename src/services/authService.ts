@@ -32,3 +32,7 @@ export async function authenticate(token: string) {
 export async function logout(token: string): Promise<void> {
   await authRepository.deleteSession(getDatabasePool(), hashToken(token));
 }
+
+export async function changePassword(userId: string, password: string): Promise<void> {
+  await authRepository.changePassword(getDatabasePool(), userId, await argon2.hash(password));
+}

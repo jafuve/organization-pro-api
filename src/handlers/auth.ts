@@ -3,7 +3,7 @@ import { z } from "zod";
 import type { Environment } from "../config/env.js";
 import { requireAuthentication } from "../middleware/authentication.js";
 import { AppError } from "../middleware/errors.js";
-import { login, logout } from "../services/authService.js";
+import { changePassword, login, logout } from "../services/authService.js";
 
 const credentialsSchema = z.object({
   organizationSlug: z.string().trim().min(3).max(80).regex(/^[a-z0-9-]+$/),
@@ -38,6 +38,13 @@ export function createAuthRouter(environment: Environment): Router {
       response.clearCookie(environment.SESSION_COOKIE_NAME, { path: "/" });
       response.sendStatus(204);
     } catch (error) { next(error); }
+  });
+  router.post("/change-password", requireAuthentication(environment), async (request, response, next) => {
+    try {
+      const password = z.object({ password: z.string().min(12).max(256) }).parse(request.body).password;
+      await changePassword(request.authentication!.userId, password);
+      response.sendStatus(204);
+    } catch (error) { next(error instanceof z.ZodError ? new AppError(400, "VALIDATION_ERROR", "Invalid password.") : error); }
   });
   router.get("/me", requireAuthentication(environment), (request, response) => response.json({ user: request.authentication }));
   return router;

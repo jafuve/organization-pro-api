@@ -23,10 +23,10 @@ export async function listOrganizationUsers(database: Queryable, organizationId:
   );
   return rows.map((row) => ({ ...row, accessProfiles: typeof row.accessProfiles === "string" ? row.accessProfiles.split(",") : [] }));
 }
-export async function insertOrganizationUser(database: Queryable, input: { id: string; organizationId: string; fullName: string; email: string; passwordHash: string; role: "manager" | "staff" }) { await database.execute("INSERT INTO users (id, organization_id, full_name, email, password_hash, role, status) VALUES (?, ?, ?, ?, ?, ?, 'active')", [input.id, input.organizationId, input.fullName, input.email.toLowerCase(), input.passwordHash, input.role]); }
+export async function insertOrganizationUser(database: Queryable, input: { id: string; organizationId: string; fullName: string; email: string; passwordHash: string; role: "manager" | "staff" }) { await database.execute("INSERT INTO users (id, organization_id, full_name, email, password_hash, password_change_required, role, status) VALUES (?, ?, ?, ?, ?, TRUE, ?, 'active')", [input.id, input.organizationId, input.fullName, input.email.toLowerCase(), input.passwordHash, input.role]); }
 
 export async function updateOrganizationUser(database: Queryable, organizationId: string, id: string, input: { fullName: string; email: string; passwordHash?: string }): Promise<boolean> {
-  const [result] = await database.execute<ResultSetHeader>("UPDATE users SET full_name = ?, email = ?, password_hash = COALESCE(?, password_hash) WHERE organization_id = ? AND id = ?", [input.fullName, input.email.toLowerCase(), input.passwordHash ?? null, organizationId, id]);
+  const [result] = await database.execute<ResultSetHeader>("UPDATE users SET full_name = ?, email = ?, password_hash = COALESCE(?, password_hash), password_change_required = IF(? IS NULL, password_change_required, TRUE) WHERE organization_id = ? AND id = ?", [input.fullName, input.email.toLowerCase(), input.passwordHash ?? null, input.passwordHash ?? null, organizationId, id]);
   return result.affectedRows > 0;
 }
 

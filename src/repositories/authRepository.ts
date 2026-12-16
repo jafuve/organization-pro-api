@@ -11,6 +11,7 @@ export type AuthenticatedUser = {
   email: string;
   role: UserRole;
   professionalId: string | null;
+  mustChangePassword: boolean;
 };
 
 type AuthRow = RowDataPacket & AuthenticatedUser & { passwordHash: string };
@@ -18,7 +19,7 @@ type AuthRow = RowDataPacket & AuthenticatedUser & { passwordHash: string };
 export async function findUserForLogin(database: Queryable, organizationSlug: string, email: string): Promise<AuthRow | undefined> {
   const [rows] = await database.execute<AuthRow[]>(
     `SELECT u.id AS userId, u.organization_id AS organizationId, o.name AS organizationName,
-            o.slug AS organizationSlug, u.full_name AS fullName, u.email, u.role, pr.id AS professionalId,
+            o.slug AS organizationSlug, u.full_name AS fullName, u.email, u.role, pr.id AS professionalId, u.password_change_required AS mustChangePassword,
             u.password_hash AS passwordHash
        FROM users u
        JOIN organizations o ON o.id = u.organization_id
@@ -32,7 +33,7 @@ export async function findUserForLogin(database: Queryable, organizationSlug: st
 export async function findAuthenticatedUserByTokenHash(database: Queryable, tokenHash: string): Promise<AuthenticatedUser | undefined> {
   const [rows] = await database.execute<(RowDataPacket & AuthenticatedUser)[]>(
     `SELECT u.id AS userId, u.organization_id AS organizationId, o.name AS organizationName,
-            o.slug AS organizationSlug, u.full_name AS fullName, u.email, u.role, pr.id AS professionalId
+            o.slug AS organizationSlug, u.full_name AS fullName, u.email, u.role, pr.id AS professionalId, u.password_change_required AS mustChangePassword
        FROM sessions s
        JOIN users u ON u.id = s.user_id
        JOIN organizations o ON o.id = u.organization_id
@@ -53,4 +54,8 @@ export async function deleteSession(database: Queryable, tokenHash: string): Pro
 
 export async function markLogin(database: Queryable, userId: string): Promise<void> {
   await database.execute("UPDATE users SET last_login_at = UTC_TIMESTAMP() WHERE id = ?", [userId]);
+}
+
+export async function changePassword(database: Queryable, userId: string, passwordHash: string): Promise<void> {
+  await database.execute("UPDATE users SET password_hash = ?, password_change_required = FALSE WHERE id = ?", [passwordHash, userId]);
 }

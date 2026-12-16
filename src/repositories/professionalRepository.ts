@@ -62,5 +62,5 @@ export async function replaceServices(database: Queryable, professionalId: strin
 }
 
 export async function createUser(database: Queryable, input: { id: string; organizationId: string; fullName: string; email: string; passwordHash: string }): Promise<void> {
-  await database.execute("INSERT INTO users (id, organization_id, full_name, email, password_hash, role, status) VALUES (?, ?, ?, ?, ?, 'professional', 'active')", [input.id, input.organizationId, input.fullName, input.email.toLowerCase(), input.passwordHash]);
+  await database.execute("INSERT INTO users (id, organization_id, full_name, email, password_hash, password_change_required, role, status) VALUES (?, ?, ?, ?, ?, TRUE, 'professional', 'active')", [input.id, input.organizationId, input.fullName, input.email.toLowerCase(), input.passwordHash]);
 }
