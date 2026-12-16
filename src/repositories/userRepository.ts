@@ -1,4 +1,5 @@
 import type { RowDataPacket } from "mysql2";
+import type { ResultSetHeader } from "mysql2";
 import type { Queryable } from "../db/pool.js";
 
 export type OrganizationUser = { id: string; fullName: string; email: string; role: "owner" | "manager" | "professional" | "staff"; status: "active" | "inactive"; lastLoginAt: string | null; accessProfiles: string[] };
@@ -23,3 +24,14 @@ export async function listOrganizationUsers(database: Queryable, organizationId:
   return rows.map((row) => ({ ...row, accessProfiles: typeof row.accessProfiles === "string" ? row.accessProfiles.split(",") : [] }));
 }
 export async function insertOrganizationUser(database: Queryable, input: { id: string; organizationId: string; fullName: string; email: string; passwordHash: string; role: "manager" | "staff" }) { await database.execute("INSERT INTO users (id, organization_id, full_name, email, password_hash, role, status) VALUES (?, ?, ?, ?, ?, ?, 'active')", [input.id, input.organizationId, input.fullName, input.email.toLowerCase(), input.passwordHash, input.role]); }
+
+export async function updateOrganizationUser(database: Queryable, organizationId: string, id: string, input: { fullName: string; email: string }): Promise<boolean> {
+  const [result] = await database.execute<ResultSetHeader>("UPDATE users SET full_name = ?, email = ? WHERE organization_id = ? AND id = ?", [input.fullName, input.email.toLowerCase(), organizationId, id]);
+  return result.affectedRows > 0;
+}
+
+/** Owners are the last administrative authority and cannot be archived from this surface. */
+export async function updateOrganizationUserStatus(database: Queryable, organizationId: string, id: string, status: "active" | "inactive"): Promise<boolean> {
+  const [result] = await database.execute<ResultSetHeader>("UPDATE users SET status = ? WHERE organization_id = ? AND id = ? AND role <> 'owner'", [status, organizationId, id]);
+  return result.affectedRows > 0;
+}
