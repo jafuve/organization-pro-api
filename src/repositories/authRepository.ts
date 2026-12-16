@@ -1,7 +1,7 @@
 import type { RowDataPacket } from "mysql2";
 import type { Queryable } from "../db/pool.js";
 
-export type UserRole = "owner" | "manager" | "professional";
+export type UserRole = "owner" | "manager" | "professional" | "staff";
 export type AuthenticatedUser = {
   userId: string;
   organizationId: string;

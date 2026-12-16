@@ -12,11 +12,12 @@ import type {
   RecordAnswer,
   RecordTemplateSchemaSnapshot,
 } from "../types/records.js";
+import type { UserRole } from "../repositories/authRepository.js";
 import { decryptRecordAnswer, encryptRecordAnswer } from "./recordAnswerCipher.js";
 
 type Actor = {
   userId: string;
-  role: "owner" | "manager" | "professional";
+  role: UserRole;
   professionalId: string | null;
 };
 function fail(status: number, code: string, message: string): never {
@@ -91,11 +92,14 @@ export async function assertRecordAccess(
   await assertTemplatePermission(database, organizationId, actor, templateId, "canView");
 }
 export async function assertTemplatePermission(database: Parameters<typeof customerRecordRepository.findCustomerRecord>[0], organizationId: string, actor: Actor, templateId: string, capability: "canView" | "canCreate" | "canEdit") {
-  if (actor.role !== "professional") return;
-  if (!actor.professionalId) fail(403, "RECORD_PERMISSION_DENIED", "Professional profile is required.");
+  if (actor.role === "owner" || actor.role === "manager") return;
   const rules = await accessProfiles.listTemplateAccess(database, organizationId, templateId);
   if (!rules.length) return;
-  const profileIds = await accessProfiles.listProfessionalAccessProfileIds(database, organizationId, actor.professionalId);
+  const profileIds = actor.role === "professional"
+    ? actor.professionalId
+      ? await accessProfiles.listProfessionalAccessProfileIds(database, organizationId, actor.professionalId)
+      : fail(403, "RECORD_PERMISSION_DENIED", "Professional profile is required.")
+    : await accessProfiles.listUserAccessProfileIds(database, organizationId, actor.userId);
   if (!rules.some((rule) => profileIds.includes(rule.profileId) && rule[capability])) fail(403, "RECORD_PERMISSION_DENIED", "This template is not available for your team profile.");
 }
 export async function createCustomerRecord(
@@ -346,7 +350,7 @@ export async function createCorrection(
   actor: Actor,
   id: string,
 ): Promise<string> {
-  if (actor.role === "professional")
+  if (actor.role !== "owner" && actor.role !== "manager")
     fail(
       403,
       "RECORD_PERMISSION_DENIED",
