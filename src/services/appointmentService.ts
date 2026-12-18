@@ -63,9 +63,14 @@ async function assignLocks(connection: PoolConnection, appointmentId: string, pr
   }
 }
 
-type CreateInput = { locationId: string; professionalId: string; serviceId: string; startsAt: Date; customerId?: string; customer?: Omit<customerRepository.Customer, "id" | "customerNumber" | "status">; notes?: string | null; bookingSource?: "staff" | "public"; initialStatus?: "confirmed" | "pending_confirmation" };
+export type CreateInput = { locationId: string; professionalId: string; serviceId: string; startsAt: Date; customerId?: string; customer?: Omit<customerRepository.Customer, "id" | "customerNumber" | "status">; notes?: string | null; bookingSource?: "staff" | "public"; initialStatus?: "confirmed" | "pending_confirmation" };
 
 export async function createAppointment(organizationId: string, actorUserId: string | null, input: CreateInput): Promise<string> {
+  const database = getDatabasePool();
+  return withTransaction(database, (connection) => createAppointmentInTransaction(connection, organizationId, actorUserId, input));
+}
+
+export async function createAppointmentInTransaction(connection: PoolConnection, organizationId: string, actorUserId: string | null, input: CreateInput): Promise<string> {
   const database = getDatabasePool();
   await assertBookableEntities(organizationId, input.locationId, input.professionalId, input.serviceId);
   const service = await appointmentRepository.findEligibleService(database, organizationId, input.professionalId, input.serviceId);
@@ -78,15 +83,13 @@ export async function createAppointment(organizationId: string, actorUserId: str
   await assertWithinWorkingHours(organizationId, input.professionalId, input.locationId, input.startsAt, endsAt);
   if (await appointmentRepository.hasBlock(database, organizationId, input.professionalId, input.locationId, startsAtSql, endsAtSql)) throw new AppError(409, "AVAILABILITY_BLOCKED", "The selected time is blocked.");
   const id = randomUUID();
-  await withTransaction(database, async (connection) => {
-    let customerId = input.customerId;
-    if (customerId && !(await customerRepository.findCustomer(connection, organizationId, customerId))) throw new AppError(404, "CUSTOMER_NOT_FOUND", "Customer not found.");
-    if (!customerId && input.customer) customerId = (await customerRepository.createCustomer(connection, organizationId, input.customer)).id;
-    if (!customerId) throw new AppError(400, "CUSTOMER_REQUIRED", "A customer is required.");
-    await appointmentRepository.insertAppointment(connection, { id, organizationId, locationId: input.locationId, customerId, professionalId: input.professionalId, serviceId: service.id, status: input.initialStatus ?? "pending_confirmation", startsAt: startsAtSql, endsAt: endsAtSql, serviceName: service.name, durationMinutes: service.durationMinutes, price, bookingSource: input.bookingSource ?? "staff", notes: input.notes ?? null, createdByUserId: actorUserId });
-    await assignLocks(connection, id, input.professionalId, input.startsAt, endsAt);
-    await appointmentRepository.insertEvent(connection, { id: randomUUID(), appointmentId: id, actorUserId, eventType: "APPOINTMENT_CREATED", payload: { startsAt: startsAtSql, endsAt: endsAtSql, source: input.bookingSource ?? "staff" } });
-  });
+  let customerId = input.customerId;
+  if (customerId && !(await customerRepository.findCustomer(connection, organizationId, customerId))) throw new AppError(404, "CUSTOMER_NOT_FOUND", "Customer not found.");
+  if (!customerId && input.customer) customerId = (await customerRepository.createCustomer(connection, organizationId, input.customer)).id;
+  if (!customerId) throw new AppError(400, "CUSTOMER_REQUIRED", "A customer is required.");
+  await appointmentRepository.insertAppointment(connection, { id, organizationId, locationId: input.locationId, customerId, professionalId: input.professionalId, serviceId: service.id, status: input.initialStatus ?? "pending_confirmation", startsAt: startsAtSql, endsAt: endsAtSql, serviceName: service.name, durationMinutes: service.durationMinutes, price, bookingSource: input.bookingSource ?? "staff", notes: input.notes ?? null, createdByUserId: actorUserId });
+  await assignLocks(connection, id, input.professionalId, input.startsAt, endsAt);
+  await appointmentRepository.insertEvent(connection, { id: randomUUID(), appointmentId: id, actorUserId, eventType: "APPOINTMENT_CREATED", payload: { startsAt: startsAtSql, endsAt: endsAtSql, source: input.bookingSource ?? "staff" } });
   return id;
 }
 

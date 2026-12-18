@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { validateAnswers } from "@jafuve/forms-core";
 import type { Pool } from "mysql2/promise";
-import { withTransaction } from "../db/pool.js";
+import { withTransaction, type Queryable } from "../db/pool.js";
 import { AppError } from "../middleware/errors.js";
 import * as customerRecordRepository from "../repositories/customerRecordRepository.js";
 import * as customerRepository from "../repositories/customerRepository.js";
@@ -102,8 +102,8 @@ export async function assertTemplatePermission(database: Parameters<typeof custo
     : await accessProfiles.listUserAccessProfileIds(database, organizationId, actor.userId);
   if (!rules.some((rule) => profileIds.includes(rule.profileId) && rule[capability])) fail(403, "RECORD_PERMISSION_DENIED", "This template is not available for your team profile.");
 }
-export async function createCustomerRecord(
-  database: Pool,
+export async function createCustomerRecordInTransaction(
+  database: Queryable,
   organizationId: string,
   actor: Actor,
   input: {
@@ -115,10 +115,9 @@ export async function createCustomerRecord(
     answers: Record<string, RecordAnswer>;
   },
 ): Promise<string> {
-  return withTransaction(database, async (connection) => {
     if (
       !(await customerRepository.findCustomer(
-        connection,
+        database,
         organizationId,
         input.customerId,
       ))
@@ -127,7 +126,7 @@ export async function createCustomerRecord(
     let professionalId = input.professionalId ?? actor.professionalId;
     if (input.appointmentId) {
       const appointment = await appointmentRepository.findAppointment(
-        connection,
+        database,
         organizationId,
         input.appointmentId,
       );
@@ -157,7 +156,7 @@ export async function createCustomerRecord(
     if (!professionalId)
       fail(403, "RECORD_PERMISSION_DENIED", "A professional is required.");
     const template = await recordTemplateRepository.findRecordTemplate(
-      connection,
+      database,
       organizationId,
       input.templateId,
     );
@@ -191,7 +190,7 @@ export async function createCustomerRecord(
     // history, not additional responses against a binding limit.
     if (template.mode === "repeatable" && maxResponses !== undefined && maxResponses !== null) {
       const responseCount = await customerRecordRepository.countRecordsForBinding(
-        connection,
+        database,
         organizationId,
         input.customerId,
         input.templateId,
@@ -210,9 +209,9 @@ export async function createCustomerRecord(
         "TEMPLATE_TARGET_NOT_ALLOWED",
         "Single templates cannot be attached to appointments.",
       );
-    await assertTemplatePermission(connection, organizationId, actor, input.templateId, "canCreate");
+    await assertTemplatePermission(database, organizationId, actor, input.templateId, "canCreate");
     const snapshot = await recordTemplateRepository.findRecordTemplateSchema(
-      connection,
+      database,
       organizationId,
       input.templateId,
       template.currentVersionId,
@@ -221,12 +220,12 @@ export async function createCustomerRecord(
       fail(404, "TEMPLATE_NOT_FOUND", "Template schema not found.");
     validate(snapshot, input.answers, false);
     const current = template.mode === "single"
-      ? await customerRecordRepository.findCurrentProfileRecord(connection, organizationId, input.customerId, input.templateId)
+      ? await customerRecordRepository.findCurrentProfileRecord(database, organizationId, input.customerId, input.templateId)
       : undefined;
-    if (current) await customerRecordRepository.clearCurrentProfileRecord(connection, organizationId, current.id);
+    if (current) await customerRecordRepository.clearCurrentProfileRecord(database, organizationId, current.id);
     const id = randomUUID();
     await customerRecordRepository.insertCustomerRecord(
-      connection,
+      database,
       organizationId,
       {
         id,
@@ -244,7 +243,7 @@ export async function createCustomerRecord(
       },
     );
     await customerRecordRepository.insertCustomerRecordAuditEvent(
-      connection,
+      database,
       organizationId,
       {
         id: randomUUID(),
@@ -255,7 +254,24 @@ export async function createCustomerRecord(
       },
     );
     return id;
-  });
+}
+
+export async function createCustomerRecord(
+  database: Pool,
+  organizationId: string,
+  actor: Actor,
+  input: {
+    customerId: string;
+    appointmentId: string | null;
+    professionalId?: string;
+    templateId: string;
+    occurredAt: string;
+    answers: Record<string, RecordAnswer>;
+  },
+): Promise<string> {
+  return withTransaction(database, (connection) =>
+    createCustomerRecordInTransaction(connection, organizationId, actor, input),
+  );
 }
 export async function saveCustomerRecord(
   database: Pool,
@@ -303,15 +319,14 @@ export async function saveCustomerRecord(
     );
   });
 }
-export async function finalizeCustomerRecord(
-  database: Pool,
+export async function finalizeCustomerRecordInTransaction(
+  database: Queryable,
   organizationId: string,
   actor: Actor,
   id: string,
 ) {
-  return withTransaction(database, async (connection) => {
     const record = await customerRecordRepository.findCustomerRecord(
-      connection,
+      database,
       organizationId,
       id,
     );
@@ -319,7 +334,7 @@ export async function finalizeCustomerRecord(
     if (record.status !== "draft")
       fail(409, "RECORD_FINALIZED", "Record is already finalized.");
     await assertTemplatePermission(
-      connection,
+      database,
       organizationId,
       actor,
       record.templateId,
@@ -327,12 +342,12 @@ export async function finalizeCustomerRecord(
     );
     validate(record.schemaSnapshot, decryptedAnswers(record.schemaSnapshot, record.answers), true);
     await customerRecordRepository.finalizeCustomerRecord(
-      connection,
+      database,
       organizationId,
       id,
     );
     await customerRecordRepository.insertCustomerRecordAuditEvent(
-      connection,
+      database,
       organizationId,
       {
         id: randomUUID(),
@@ -342,7 +357,17 @@ export async function finalizeCustomerRecord(
         payload: {},
       },
     );
-  });
+}
+
+export async function finalizeCustomerRecord(
+  database: Pool,
+  organizationId: string,
+  actor: Actor,
+  id: string,
+) {
+  return withTransaction(database, (connection) =>
+    finalizeCustomerRecordInTransaction(connection, organizationId, actor, id),
+  );
 }
 export async function createCorrection(
   database: Pool,
