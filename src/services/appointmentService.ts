@@ -118,6 +118,15 @@ export async function changeAppointmentStatus(organizationId: string, actorUserI
   await withTransaction(database, async (connection) => {
     const appointment = await appointmentRepository.findAppointmentForUpdate(connection, organizationId, appointmentId);
     if (!appointment) throw new AppError(404, "APPOINTMENT_NOT_FOUND", "Appointment not found.");
+    const closesAppointment = status === "completed" || status === "no_show" || status === "cancelled";
+    if (["completed", "no_show", "cancelled"].includes(appointment.status)) throw new AppError(409, "APPOINTMENT_CLOSED", "Una cita cerrada no puede cambiar de estado.");
+    if (closesAppointment) {
+      const drafts = await customerRecordRepository.listAppointmentDraftRecords(connection, organizationId, appointment.id);
+      if (drafts.length) {
+        const names = Array.from(new Set(drafts.map((record) => record.schemaSnapshot.templateName))).join(", ");
+        throw new AppError(409, "APPOINTMENT_DRAFT_RECORDS", `Finalizá todas las fichas en borrador antes de cerrar esta cita: ${names}.`);
+      }
+    }
     if (status === "completed") {
       const bindings = await recordTemplateRepository.listRequiredBindingsForTarget(connection, organizationId, "appointment");
       for (const binding of bindings) {

@@ -113,6 +113,23 @@ export async function listAppointmentRecords(
   return rows.map(toCustomerRecord);
 }
 
+export async function listAppointmentDraftRecords(
+  database: Queryable,
+  organizationId: string,
+  appointmentId: string,
+): Promise<CustomerRecord[]> {
+  const [rows] = await database.execute<CustomerRecordRow[]>(
+    `SELECT id, customer_id AS customerId, appointment_id AS appointmentId, template_id AS templateId,
+            template_version_id AS templateVersionId, professional_id AS professionalId, created_by_user_id AS createdByUserId,
+            status, occurred_at AS occurredAt, finalized_at AS finalizedAt, answers_json AS answersJson,
+            schema_snapshot AS schemaSnapshot, parent_record_id AS parentRecordId, is_current AS isCurrent, created_at AS createdAt, updated_at AS updatedAt
+       FROM customer_records WHERE organization_id = ? AND appointment_id = ? AND status = 'draft'
+       ORDER BY occurred_at DESC, created_at DESC`,
+    [organizationId, appointmentId],
+  );
+  return rows.map(toCustomerRecord);
+}
+
 export async function countRecordsForBinding(
   database: Queryable,
   organizationId: string,

@@ -7,17 +7,33 @@ export type AppointmentService = { id: string; name: string; durationMinutes: nu
 export type AppointmentOverview = { upcoming: number; needsClosure: number; completedToday: number; noShowToday: number };
 export type AppointmentEvent = { id: string; eventType: string; payload: Record<string, unknown>; createdAt: string; actorName: string | null };
 
-export async function getAppointmentOverview(database: Queryable, organizationId: string): Promise<AppointmentOverview> {
+export async function getAppointmentOverview(database: Queryable, organizationId: string, professionalId?: string): Promise<AppointmentOverview> {
   const [rows] = await database.execute<(RowDataPacket & AppointmentOverview)[]>(
     `SELECT
        SUM(CASE WHEN status IN ('confirmed', 'pending_confirmation') AND starts_at > UTC_TIMESTAMP() THEN 1 ELSE 0 END) AS upcoming,
        SUM(CASE WHEN status IN ('confirmed', 'pending_confirmation') AND ends_at < UTC_TIMESTAMP() THEN 1 ELSE 0 END) AS needsClosure,
        SUM(CASE WHEN status = 'completed' AND DATE(ends_at) = UTC_DATE() THEN 1 ELSE 0 END) AS completedToday,
        SUM(CASE WHEN status = 'no_show' AND DATE(ends_at) = UTC_DATE() THEN 1 ELSE 0 END) AS noShowToday
-       FROM appointments WHERE organization_id = ?`, [organizationId]
+       FROM appointments WHERE organization_id = ? AND (? IS NULL OR professional_id = ?)`, [organizationId, professionalId ?? null, professionalId ?? null]
   );
   const row = rows[0];
   return { upcoming: Number(row?.upcoming ?? 0), needsClosure: Number(row?.needsClosure ?? 0), completedToday: Number(row?.completedToday ?? 0), noShowToday: Number(row?.noShowToday ?? 0) };
+}
+
+export async function listOpenAppointments(database: Queryable, organizationId: string, professionalId?: string): Promise<Appointment[]> {
+  const [rows] = await database.execute<(RowDataPacket & Appointment)[]>(
+    `SELECT a.id, a.location_id AS locationId, a.customer_id AS customerId, CONCAT(c.first_name, ' ', c.last_name) AS customerName,
+            a.professional_id AS professionalId, p.display_name AS professionalName, a.service_id AS serviceId,
+            a.service_name_snapshot AS serviceName, a.duration_minutes_snapshot AS durationMinutes,
+            a.price_snapshot AS price, a.status, a.starts_at AS startsAt, a.ends_at AS endsAt,
+            a.booking_source AS bookingSource, a.notes
+       FROM appointments a JOIN customers c ON c.id = a.customer_id JOIN professionals p ON p.id = a.professional_id
+      WHERE a.organization_id = ? AND a.status IN ('pending_confirmation', 'confirmed')
+        AND (? IS NULL OR a.professional_id = ?)
+      ORDER BY a.starts_at ASC LIMIT 20`,
+    [organizationId, professionalId ?? null, professionalId ?? null],
+  );
+  return rows;
 }
 
 export async function findEligibleService(database: Queryable, organizationId: string, professionalId: string, serviceId: string): Promise<AppointmentService | undefined> {

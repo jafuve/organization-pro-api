@@ -23,6 +23,13 @@ type Actor = {
 function fail(status: number, code: string, message: string): never {
   throw new AppError(status, code, message);
 }
+async function assertAppointmentRecordMutable(database: Queryable, organizationId: string, appointmentId: string | null): Promise<void> {
+  if (!appointmentId) return;
+  const appointment = await appointmentRepository.findAppointment(database, organizationId, appointmentId);
+  if (!appointment) fail(404, "APPOINTMENT_NOT_FOUND", "Appointment not found.");
+  if (["completed", "no_show", "cancelled"].includes(appointment.status))
+    fail(409, "APPOINTMENT_CLOSED", "Las fichas vinculadas a una cita cerrada no se pueden modificar.");
+}
 function validate(
   snapshot: RecordTemplateSchemaSnapshot,
   answers: Record<string, RecordAnswer>,
@@ -143,6 +150,7 @@ export async function createCustomerRecordInTransaction(
           "Record professional must match the appointment.",
         );
       professionalId = appointment.professionalId;
+      await assertAppointmentRecordMutable(database, organizationId, input.appointmentId);
     }
     if (
       actor.role === "professional" &&
@@ -290,6 +298,7 @@ export async function saveCustomerRecord(
     if (!record) fail(404, "RECORD_NOT_FOUND", "Record not found.");
     if (record.status !== "draft")
       fail(409, "RECORD_FINALIZED", "Finalized records cannot be edited.");
+    await assertAppointmentRecordMutable(connection, organizationId, record.appointmentId);
     await assertTemplatePermission(
       connection,
       organizationId,
@@ -333,6 +342,7 @@ export async function finalizeCustomerRecordInTransaction(
     if (!record) fail(404, "RECORD_NOT_FOUND", "Record not found.");
     if (record.status !== "draft")
       fail(409, "RECORD_FINALIZED", "Record is already finalized.");
+    await assertAppointmentRecordMutable(database, organizationId, record.appointmentId);
     await assertTemplatePermission(
       database,
       organizationId,
@@ -390,6 +400,7 @@ export async function createCorrection(
     if (!original) fail(404, "RECORD_NOT_FOUND", "Record not found.");
     if (original.status !== "finalized")
       fail(409, "RECORD_FINALIZED", "Only finalized records can be corrected.");
+    await assertAppointmentRecordMutable(connection, organizationId, original.appointmentId);
     if (original.isCurrent) await customerRecordRepository.clearCurrentProfileRecord(connection, organizationId, original.id);
     const correctionId = randomUUID();
     await customerRecordRepository.insertCustomerRecord(
