@@ -226,7 +226,10 @@ export async function insertCustomerRecord(
       JSON.stringify(input.answers),
       JSON.stringify(input.schemaSnapshot),
       input.parentRecordId,
-      input.isCurrent ?? null,
+      // NULL keeps appointment/recurrent records out of the unique-current index.
+      // Using FALSE here would make every non-profile record for the same
+      // customer/template compete for the same unique key.
+      input.isCurrent === true ? true : null,
     ],
   );
 }
