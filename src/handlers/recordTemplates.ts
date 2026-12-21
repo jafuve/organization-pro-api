@@ -6,6 +6,8 @@ import { AppError } from "../middleware/errors.js";
 import * as recordTemplateRepository from "../repositories/recordTemplateRepository.js";
 import * as recordTemplateService from "../services/recordTemplateService.js";
 import * as accessProfiles from "../repositories/accessProfileRepository.js";
+import * as organizationRepository from "../repositories/organizationRepository.js";
+import { renderBlankTemplatePdf } from "../services/appointmentPdfService.js";
 
 const idSchema = z.string().uuid();
 const fieldTypeSchema = z.enum(["short_text", "long_text", "integer", "decimal", "boolean", "date", "single_select", "multi_select"]);
@@ -58,6 +60,27 @@ recordTemplatesRouter.use(requireRole("owner", "manager"));
 
 recordTemplatesRouter.get("/record-templates", async (request, response, next) => {
   try { response.json({ templates: await recordTemplateRepository.listRecordTemplates(getDatabasePool(), request.authentication!.organizationId) }); } catch (error) { next(error); }
+});
+recordTemplatesRouter.post("/record-templates/preview.pdf", async (request, response, next) => {
+  try {
+    const name = z.string().trim().min(1).max(160).parse(request.body.name);
+    const draft = draftSchema.parse(request.body);
+    const organization = await organizationRepository.findOrganization(getDatabasePool(), request.authentication!.organizationId);
+    if (!organization) throw new AppError(404, "ORGANIZATION_NOT_FOUND", "Organization not found.");
+    const schema = {
+      templateId: "preview",
+      templateName: name,
+      versionId: "preview",
+      versionNumber: 0,
+      sections: draft.sections.map((section, sectionPosition) => ({
+        id: `preview-section-${sectionPosition}`,
+        ...section,
+        fields: section.fields.map((field, position) => ({ id: `preview-${field.key}`, ...field, position }))
+      }))
+    };
+    const pdf = await renderBlankTemplatePdf({ organization, name, schema });
+    response.setHeader("Content-Type", "application/pdf"); response.setHeader("Content-Disposition", 'inline; filename="vista-previa-plantilla.pdf"'); response.setHeader("Cache-Control", "private, no-store"); response.send(pdf);
+  } catch (error) { next(validationError(error, "Invalid record template preview.")); }
 });
 
 recordTemplatesRouter.post("/record-templates", async (request, response, next) => {
