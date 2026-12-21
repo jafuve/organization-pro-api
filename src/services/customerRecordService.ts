@@ -230,7 +230,13 @@ export async function createCustomerRecordInTransaction(
     const current = template.mode === "single"
       ? await customerRecordRepository.findCurrentProfileRecord(database, organizationId, input.customerId, input.templateId)
       : undefined;
-    if (current) await customerRecordRepository.clearCurrentProfileRecord(database, organizationId, current.id);
+    if (template.mode === "single")
+      await customerRecordRepository.clearCurrentProfileRecordsForTemplate(
+        database,
+        organizationId,
+        input.customerId,
+        input.templateId,
+      );
     const id = randomUUID();
     await customerRecordRepository.insertCustomerRecord(
       database,

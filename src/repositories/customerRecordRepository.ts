@@ -81,6 +81,18 @@ export async function clearCurrentProfileRecord(
   );
 }
 
+export async function clearCurrentProfileRecordsForTemplate(
+  database: Queryable,
+  organizationId: string,
+  customerId: string,
+  templateId: string,
+): Promise<void> {
+  await database.execute(
+    "UPDATE customer_records SET is_current = NULL WHERE organization_id = ? AND customer_id = ? AND template_id = ? AND is_current = TRUE",
+    [organizationId, customerId, templateId],
+  );
+}
+
 export async function listCustomerRecords(
   database: Queryable,
   organizationId: string,
