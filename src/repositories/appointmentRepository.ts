@@ -6,6 +6,7 @@ export type Appointment = { id: string; locationId: string; customerId: string; 
 export type AppointmentService = { id: string; name: string; durationMinutes: number; price: number };
 export type AppointmentOverview = { upcoming: number; needsClosure: number; completedToday: number; noShowToday: number };
 export type AppointmentEvent = { id: string; eventType: string; payload: Record<string, unknown>; createdAt: string; actorName: string | null };
+export type AppointmentPage = { appointments: Appointment[]; total: number };
 
 export async function getAppointmentOverview(database: Queryable, organizationId: string, professionalId?: string): Promise<AppointmentOverview> {
   const [rows] = await database.execute<(RowDataPacket & AppointmentOverview)[]>(
@@ -34,6 +35,33 @@ export async function listOpenAppointments(database: Queryable, organizationId: 
     [organizationId, professionalId ?? null, professionalId ?? null],
   );
   return rows;
+}
+
+export async function listDashboardAppointments(
+  database: Queryable,
+  organizationId: string,
+  pagination: { limit: number; offset: number },
+  professionalId?: string,
+): Promise<AppointmentPage> {
+  const filter = "a.organization_id = ? AND (? IS NULL OR a.professional_id = ?)";
+  const parameters = [organizationId, professionalId ?? null, professionalId ?? null];
+  const [rows] = await database.execute<(RowDataPacket & Appointment)[]>(
+    `SELECT a.id, a.location_id AS locationId, a.customer_id AS customerId, CONCAT(c.first_name, ' ', c.last_name) AS customerName,
+            a.professional_id AS professionalId, p.display_name AS professionalName, a.service_id AS serviceId,
+            a.service_name_snapshot AS serviceName, a.duration_minutes_snapshot AS durationMinutes,
+            a.price_snapshot AS price, a.status, a.starts_at AS startsAt, a.ends_at AS endsAt,
+            a.booking_source AS bookingSource, a.notes
+       FROM appointments a JOIN customers c ON c.id = a.customer_id JOIN professionals p ON p.id = a.professional_id
+      WHERE ${filter}
+      ORDER BY a.starts_at DESC
+      LIMIT ? OFFSET ?`,
+    [...parameters, pagination.limit, pagination.offset],
+  );
+  const [counts] = await database.execute<(RowDataPacket & { total: number })[]>(
+    `SELECT COUNT(*) AS total FROM appointments a WHERE ${filter}`,
+    parameters,
+  );
+  return { appointments: rows, total: Number(counts[0]?.total ?? 0) };
 }
 
 export async function findEligibleService(database: Queryable, organizationId: string, professionalId: string, serviceId: string): Promise<AppointmentService | undefined> {
