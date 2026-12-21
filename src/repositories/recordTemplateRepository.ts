@@ -18,7 +18,7 @@ type FieldRow = RowDataPacket & Omit<RecordTemplateField, "options" | "sensitive
 export type NewRecordTemplate = { id: string; name: string; status?: RecordTemplateStatus };
 export type NewRecordTemplateVersion = { id: string; templateId: string; versionNumber: number; status?: RecordTemplateVersionStatus; publishedAt?: string | null; publishedByUserId?: string | null };
 export type NewRecordTemplateSection = Omit<RecordTemplateSection, "fields"> & { versionId: string };
-export type NewRecordTemplateField = Omit<RecordTemplateField, "columnSpan" | "sensitive" | "defaultValue" | "validation"> & { sectionId: string; versionId: string; columnSpan?: RecordTemplateField["columnSpan"]; sensitive?: boolean; defaultValue?: RecordTemplateField["defaultValue"]; validation?: RecordTemplateField["validation"] };
+export type NewRecordTemplateField = Omit<RecordTemplateField, "columnSpan" | "unit" | "sensitive" | "defaultValue" | "validation"> & { sectionId: string; versionId: string; columnSpan?: RecordTemplateField["columnSpan"]; unit?: string | null; sensitive?: boolean; defaultValue?: RecordTemplateField["defaultValue"]; validation?: RecordTemplateField["validation"] };
 export type TemplateSchemaInput = { sections: Array<{ title: string; position: number; fields: Array<Omit<RecordTemplateField, "id">> }> };
 type VersionRow = RowDataPacket & RecordTemplateVersion;
 
@@ -133,7 +133,7 @@ export async function findRecordTemplateSchema(database: Queryable, organization
   const [fields] = await database.execute<FieldRow[]>(
     `SELECT f.id, f.section_id AS sectionId, f.\`key\`, f.label, f.field_type AS fieldType, f.required,
             f.options_json AS optionsJson, f.position, f.help_text AS helpText, f.placeholder,
-            f.column_span AS columnSpan, f.\`sensitive\` AS sensitiveFlag, f.default_value_json AS defaultValueJson, f.validation_json AS validationJson
+            f.column_span AS columnSpan, f.unit, f.\`sensitive\` AS sensitiveFlag, f.default_value_json AS defaultValueJson, f.validation_json AS validationJson
        FROM record_template_fields f JOIN record_template_sections s ON s.id = f.section_id
       WHERE f.organization_id = ? AND f.version_id = ? AND s.organization_id = ? AND s.version_id = ? ORDER BY f.position`,
     [organizationId, versionId, organizationId, versionId]
@@ -172,9 +172,9 @@ export async function insertRecordTemplateSection(database: Queryable, organizat
 
 export async function insertRecordTemplateField(database: Queryable, organizationId: string, input: NewRecordTemplateField): Promise<void> {
   await database.execute(
-    `INSERT INTO record_template_fields (id, organization_id, section_id, version_id, \`key\`, label, field_type, required, options_json, position, help_text, placeholder, column_span, \`sensitive\`, default_value_json, validation_json)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    [input.id, organizationId, input.sectionId, input.versionId, input.key, input.label, input.fieldType, input.required, JSON.stringify(input.options), input.position, input.helpText, input.placeholder, input.columnSpan ?? 12, input.sensitive ?? false, input.defaultValue == null ? null : JSON.stringify(input.defaultValue), input.validation == null ? null : JSON.stringify(input.validation)]
+    `INSERT INTO record_template_fields (id, organization_id, section_id, version_id, \`key\`, label, field_type, required, options_json, position, help_text, placeholder, column_span, unit, \`sensitive\`, default_value_json, validation_json)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [input.id, organizationId, input.sectionId, input.versionId, input.key, input.label, input.fieldType, input.required, JSON.stringify(input.options), input.position, input.helpText, input.placeholder, input.columnSpan ?? 12, input.unit ?? null, input.sensitive ?? false, input.defaultValue == null ? null : JSON.stringify(input.defaultValue), input.validation == null ? null : JSON.stringify(input.validation)]
   );
 }
 

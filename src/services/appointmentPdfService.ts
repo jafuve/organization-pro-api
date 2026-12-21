@@ -40,7 +40,8 @@ function answerValue(answer: RecordAnswer | undefined, field: RecordTemplateFiel
   const label = (value: string) => field.options.find((option) => option.id === value)?.label ?? value;
   if (Array.isArray(answer)) return answer.map(label).join(", ");
   if (typeof answer === "boolean") return answer ? "Sí" : "No";
-  return field.fieldType === "single_select" ? label(String(answer)) : String(answer);
+  const value = field.fieldType === "single_select" ? label(String(answer)) : String(answer);
+  return field.unit && (field.fieldType === "integer" || field.fieldType === "decimal") ? `${value} ${field.unit}` : value;
 }
 
 function blankField(field: RecordTemplateField): string {
@@ -53,7 +54,7 @@ function blankField(field: RecordTemplateField): string {
 function fieldHtml(field: RecordTemplateField, answers: Record<string, RecordAnswer>): string {
   const answer = answerValue(answers[field.key], field);
   return `<div class="field" style="grid-column:span ${field.columnSpan}">
-    <div class="label">${escape(field.label)}${field.required ? '<span class="required"> *</span>' : ""}</div>
+    <div class="label">${escape(field.label)}${field.unit ? ` (${escape(field.unit)})` : ""}${field.required ? '<span class="required"> *</span>' : ""}</div>
     ${answer ? `<div class="answer">${escape(answer)}</div>` : blankField(field)}
   </div>`;
 }

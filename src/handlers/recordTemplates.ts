@@ -22,13 +22,14 @@ const fieldSchema = z.object({
   key: z.string().trim().regex(/^[a-z][a-z0-9_]{0,99}$/), label: z.string().trim().min(1).max(255), fieldType: fieldTypeSchema,
   required: z.boolean(), options: z.array(optionSchema).max(100), position: z.number().int().min(0),
   helpText: z.string().trim().max(5000).nullable(), placeholder: z.string().trim().max(255).nullable(),
-  columnSpan: z.union([z.literal(3), z.literal(4), z.literal(6), z.literal(8), z.literal(9), z.literal(12)]).default(12), sensitive: z.boolean().default(false), defaultValue: answerSchema.nullable().default(null), validation: validationSchema.nullable().default(null)
+  columnSpan: z.union([z.literal(3), z.literal(4), z.literal(6), z.literal(8), z.literal(9), z.literal(12)]).default(12), unit: z.string().trim().min(1).max(24).nullable().default(null), sensitive: z.boolean().default(false), defaultValue: answerSchema.nullable().default(null), validation: validationSchema.nullable().default(null)
 }).superRefine((field, context) => {
   const isSelect = field.fieldType === "single_select" || field.fieldType === "multi_select";
   if (isSelect && field.options.length === 0) context.addIssue({ code: z.ZodIssueCode.custom, message: "Select fields require options.", path: ["options"] });
   if (!isSelect && field.options.length > 0) context.addIssue({ code: z.ZodIssueCode.custom, message: "Only select fields can have options.", path: ["options"] });
   if (new Set(field.options.map((option) => option.id)).size !== field.options.length) context.addIssue({ code: z.ZodIssueCode.custom, message: "Option ids must be unique.", path: ["options"] });
   if (new Set(field.options.map((option) => option.position)).size !== field.options.length) context.addIssue({ code: z.ZodIssueCode.custom, message: "Option positions must be unique.", path: ["options"] });
+  if (field.unit && field.fieldType !== "integer" && field.fieldType !== "decimal") context.addIssue({ code: z.ZodIssueCode.custom, message: "Units are only supported by numeric fields.", path: ["unit"] });
 });
 const draftSchema = z.object({
   changeKind: z.enum(["structural", "cosmetic"]).default("structural"),

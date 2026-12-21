@@ -38,6 +38,7 @@ export type RecordTemplateField = {
   helpText: string | null;
   placeholder: string | null;
   columnSpan: 3 | 4 | 6 | 8 | 9 | 12;
+  unit: string | null;
   sensitive: boolean;
   defaultValue: RecordAnswer;
   validation: RecordFieldValidation | null;

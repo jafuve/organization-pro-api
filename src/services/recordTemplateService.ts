@@ -6,7 +6,7 @@ import { AppError } from "../middleware/errors.js";
 import * as recordTemplateRepository from "../repositories/recordTemplateRepository.js";
 import type { RecordTemplateSchemaSnapshot } from "../types/records.js";
 
-export type DraftSchemaInput = { sections: Array<{ title: string; position: number; fields: Array<{ key: string; label: string; fieldType: "short_text" | "long_text" | "integer" | "decimal" | "boolean" | "date" | "single_select" | "multi_select"; required: boolean; options: Array<{ id: string; label: string; position: number }>; position: number; helpText: string | null; placeholder: string | null; columnSpan?: 3 | 4 | 6 | 8 | 9 | 12; sensitive?: boolean; defaultValue?: string | number | boolean | string[] | null; validation?: import("../types/records.js").RecordFieldValidation | null }> }> };
+export type DraftSchemaInput = { sections: Array<{ title: string; position: number; fields: Array<{ key: string; label: string; fieldType: "short_text" | "long_text" | "integer" | "decimal" | "boolean" | "date" | "single_select" | "multi_select"; required: boolean; options: Array<{ id: string; label: string; position: number }>; position: number; helpText: string | null; placeholder: string | null; columnSpan?: 3 | 4 | 6 | 8 | 9 | 12; unit?: string | null; sensitive?: boolean; defaultValue?: string | number | boolean | string[] | null; validation?: import("../types/records.js").RecordFieldValidation | null }> }> };
 
 function notFound(): never { throw new AppError(404, "TEMPLATE_NOT_FOUND", "Record template not found."); }
 function archived(): never { throw new AppError(409, "TEMPLATE_ARCHIVED", "Archived record templates cannot be edited or published."); }
@@ -19,7 +19,7 @@ function toSnapshot(templateId: string, templateName: string, versionId: string,
     versionNumber,
     sections: input.sections.map((section) => ({
       id: randomUUID(), title: section.title, position: section.position,
-      fields: section.fields.map((field) => ({ id: randomUUID(), columnSpan: 12 as const, sensitive: false, defaultValue: null, validation: null, ...field }))
+      fields: section.fields.map((field) => ({ id: randomUUID(), columnSpan: 12 as const, unit: null, sensitive: false, defaultValue: null, validation: null, ...field }))
     }))
   };
   const defaults = Object.fromEntries(snapshot.sections.flatMap((section) => section.fields.filter((field) => field.defaultValue !== null).map((field) => [field.key, field.defaultValue])));
