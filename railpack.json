@@ -1,0 +1,17 @@
+{
+  "$schema": "https://schema.railpack.com",
+  "packages": { "node": "22" },
+  "steps": {
+    "install": {
+      "commands": [
+        "PUPPETEER_SKIP_DOWNLOAD=true npm ci --include=dev"
+      ]
+    },
+    "build": { "commands": ["npm run build"] }
+  },
+  "deploy": {
+    "aptPackages": ["chromium", "fonts-liberation"],
+    "variables": { "PUPPETEER_EXECUTABLE_PATH": "/usr/bin/chromium" },
+    "startCommand": "npm run start:production"
+  }
+}
