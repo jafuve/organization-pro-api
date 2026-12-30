@@ -19,6 +19,7 @@
     "format:check": "prettier --check ."
   },
   "dependencies": {
+    "@aws-sdk/client-s3": "^3.1199.0",
     "@jafuve/forms-core": "file:../forms-core",
     "argon2": "^0.44.0",
     "cookie-parser": "^1.4.7",
@@ -26,8 +27,10 @@
     "date-fns-tz": "^3.2.0",
     "dotenv": "^16.5.0",
     "express": "^5.1.0",
+    "multer": "^2.5.0",
     "mysql2": "^3.14.1",
     "puppeteer": "^23.11.1",
+    "sharp": "^0.34.5",
     "zod": "^3.24.4"
   },
   "devDependencies": {
@@ -35,6 +38,7 @@
     "@types/cookie-parser": "^1.4.9",
     "@types/cors": "^2.8.17",
     "@types/express": "^5.0.1",
+    "@types/multer": "^2.3.0",
     "@types/node": "^22.15.21",
     "eslint": "^9.26.0",
     "prettier": "^3.5.3",

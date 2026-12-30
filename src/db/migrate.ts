@@ -44,6 +44,9 @@ async function run(): Promise<void> {
         try {
           await connection.query(statement);
         } catch (error) {
+          if (file === "024_accounts.sql" && (error as MysqlSchemaError).code === "ER_DUP_ENTRY") {
+            throw new Error("Hay correos duplicados. Revisa las identidades según LOCAL_SETUP.md antes de volver a migrar.");
+          }
           if (!isExistingSchemaObjectError(error)) throw error;
           console.info(`Reconciled existing schema object while applying ${file}: ${(error as MysqlSchemaError).code}`);
         }
@@ -58,10 +61,9 @@ async function run(): Promise<void> {
       connection.release();
     }
   }
-  await closeDatabasePool();
 }
 
-run().catch((error) => {
+run().finally(closeDatabasePool).catch((error) => {
   console.error(error);
   process.exitCode = 1;
 });

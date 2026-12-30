@@ -4,11 +4,14 @@ import express from "express";
 import type { Environment } from "./config/env.js";
 import { healthRouter } from "./handlers/health.js";
 import { createAuthRouter } from "./handlers/auth.js";
-import { organizationRouter } from "./handlers/organization.js";
+import { createPrivateStorage, type PrivateStorage } from "./services/privateStorage.js";
+import { createOrganizationRouter } from "./handlers/organization.js";
 import { locationsRouter } from "./handlers/locations.js";
+import { professionalFieldsRouter } from "./handlers/professionalFields.js";
 import { professionalsRouter } from "./handlers/professionals.js";
 import { servicesRouter } from "./handlers/services.js";
 import { availabilityRouter } from "./handlers/availability.js";
+import { createAppointmentInstructionsRouter } from "./handlers/appointmentInstructions.js";
 import { appointmentsRouter } from "./handlers/appointments.js";
 import { customersRouter } from "./handlers/customers.js";
 import { publicBookingRouter } from "./handlers/publicBooking.js";
@@ -22,6 +25,10 @@ import { errorHandler, notFoundHandler } from "./middleware/errors.js";
 
 export function buildApp(environment: Environment) {
   const app = express();
+  let bucket: PrivateStorage | undefined;
+  const storage = () => bucket ??= createPrivateStorage(environment);
+  const organizationRouter = createOrganizationRouter(storage);
+  const appointmentInstructionsRouter = createAppointmentInstructionsRouter(storage);
   const configuredOrigins = new Set([environment.UI_ORIGIN, ...(environment.UI_ORIGINS?.split(",") ?? []).map((origin) => origin.trim()).filter(Boolean)]);
   const isLocalDevelopmentOrigin = (origin: string) => environment.NODE_ENV === "development" && /^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(origin);
   app.disable("x-powered-by");
@@ -39,7 +46,7 @@ export function buildApp(environment: Environment) {
   app.use("/api/v1/auth", createAuthRouter(environment));
   // customerRecordsRouter has the specific `/record-templates/available` route.
   // It must be registered before the generic `/record-templates/:id` route.
-  app.use("/api/v1", requireAuthentication(environment), organizationRouter, locationsRouter, professionalsRouter, servicesRouter, availabilityRouter, availabilitySlotsRouter, customersRouter, appointmentsRouter, usersRouter, accessProfilesRouter, customerRecordsRouter, recordTemplatesRouter);
+  app.use("/api/v1", requireAuthentication(environment), organizationRouter, professionalFieldsRouter, locationsRouter, professionalsRouter, servicesRouter, availabilityRouter, availabilitySlotsRouter, customersRouter, appointmentsRouter, appointmentInstructionsRouter, usersRouter, accessProfilesRouter, customerRecordsRouter, recordTemplatesRouter);
   app.use(notFoundHandler);
   app.use(errorHandler);
   return app;
