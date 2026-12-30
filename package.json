@@ -8,8 +8,9 @@
   },
   "scripts": {
     "dev": "tsx watch src/index.ts",
-    "build": "tsc -p ../forms-core/tsconfig.json && tsc -p tsconfig.json && node scripts/copyMigrations.mjs",
+    "build": "tsc -p vendor/forms-core/tsconfig.json && tsc -p tsconfig.json && node scripts/copyMigrations.mjs",
     "start": "node dist/index.js",
+    "start:production": "node scripts/startProduction.mjs",
     "db:migrate": "node dist/db/migrate.js",
     "db:migrate:dev": "tsx src/db/migrate.ts",
     "bootstrap:admin": "tsx src/bootstrap/admin.ts",
@@ -20,7 +21,7 @@
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1199.0",
-    "@jafuve/forms-core": "file:../forms-core",
+    "@jafuve/forms-core": "file:vendor/forms-core",
     "argon2": "^0.44.0",
     "cookie-parser": "^1.4.7",
     "cors": "^2.8.5",
