@@ -93,23 +93,47 @@ export async function createAppointmentInTransaction(connection: PoolConnection,
   return id;
 }
 
-export async function moveAppointment(organizationId: string, actorUserId: string, appointmentId: string, startsAt: Date, professionalId?: string): Promise<void> {
+export function assertAppointmentCanMove(appointment: appointmentRepository.Appointment | undefined): asserts appointment is appointmentRepository.Appointment & { serviceId: string } {
+  if (!appointment) throw new AppError(404, "APPOINTMENT_NOT_FOUND", "No se encontró la cita.");
+  if (appointment.status !== "pending_confirmation" && appointment.status !== "confirmed") {
+    throw new AppError(409, "APPOINTMENT_CLOSED", "Solo se pueden modificar citas pendientes o confirmadas.");
+  }
+  if (!appointment.serviceId) throw new AppError(409, "SERVICE_INACTIVE", "La cita debe tener un servicio activo para reprogramarse.");
+}
+
+export async function moveAppointment(
+  organizationId: string,
+  actorUserId: string,
+  appointmentId: string,
+  startsAt: Date,
+  professionalId?: string,
+  expectedSchedule?: { startsAt: Date; professionalId: string },
+): Promise<void> {
   const database = getDatabasePool();
   await withTransaction(database, async (connection) => {
     const appointment = await appointmentRepository.findAppointmentForUpdate(connection, organizationId, appointmentId);
-    if (!appointment) throw new AppError(404, "APPOINTMENT_NOT_FOUND", "Appointment not found.");
-    if (appointment.status === "cancelled") throw new AppError(409, "APPOINTMENT_CANCELLED", "A cancelled appointment cannot be moved.");
+    assertAppointmentCanMove(appointment);
+    const previousStart = new Date(appointment.startsAt).getTime();
+    if (expectedSchedule && (expectedSchedule.startsAt.getTime() !== previousStart || expectedSchedule.professionalId !== appointment.professionalId)) {
+      throw new AppError(409, "APPOINTMENT_SCHEDULE_CHANGED", "La cita cambió mientras la editabas. Volvé a consultar su horario actual.");
+    }
     const nextProfessionalId = professionalId ?? appointment.professionalId;
-    if (!appointment.serviceId) throw new AppError(409, "SERVICE_INACTIVE", "Appointments without an active service cannot be rescheduled.");
     await assertBookableEntities(organizationId, appointment.locationId, nextProfessionalId, appointment.serviceId);
-    if (nextProfessionalId !== appointment.professionalId && (!appointment.serviceId || !(await appointmentRepository.findEligibleService(connection, organizationId, nextProfessionalId, appointment.serviceId)))) throw new AppError(400, "INVALID_SERVICE_PROFESSIONAL", "This professional cannot perform the selected service.");
+    const changedProfessional = nextProfessionalId !== appointment.professionalId;
+    if (changedProfessional && !(await appointmentRepository.findEligibleService(connection, organizationId, nextProfessionalId, appointment.serviceId))) {
+      throw new AppError(400, "INVALID_SERVICE_PROFESSIONAL", "El profesional no presta el servicio de esta cita.");
+    }
     const endsAt = new Date(startsAt.getTime() + appointment.durationMinutes * 60_000);
     const startsAtSql = sqlDate(startsAt); const endsAtSql = sqlDate(endsAt);
     await assertWithinWorkingHours(organizationId, nextProfessionalId, appointment.locationId, startsAt, endsAt);
     if (await appointmentRepository.hasBlock(connection, organizationId, nextProfessionalId, appointment.locationId, startsAtSql, endsAtSql)) throw new AppError(409, "AVAILABILITY_BLOCKED", "The selected time is blocked.");
     await assignLocks(connection, appointment.id, nextProfessionalId, startsAt, endsAt);
     await appointmentRepository.updateAppointmentSchedule(connection, appointment.id, nextProfessionalId, startsAtSql, endsAtSql);
-    await appointmentRepository.insertEvent(connection, { id: randomUUID(), appointmentId, actorUserId, eventType: "APPOINTMENT_RESCHEDULED", payload: { from: appointment.startsAt, to: startsAtSql, professionalId: nextProfessionalId } });
+    await appointmentRepository.insertEvent(connection, {
+      id: randomUUID(), appointmentId, actorUserId,
+      eventType: changedProfessional && previousStart === startsAt.getTime() ? "APPOINTMENT_PROFESSIONAL_CHANGED" : "APPOINTMENT_RESCHEDULED",
+      payload: { from: appointment.startsAt, to: startsAtSql, previousProfessionalId: appointment.professionalId, professionalId: nextProfessionalId },
+    });
   });
 }
 
